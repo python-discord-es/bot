@@ -10,6 +10,7 @@ from tests.factories import (
     make_message,
     make_png_bytes,
     make_text_channel,
+    make_thread,
 )
 
 
@@ -273,7 +274,8 @@ class TestAttachmentCheckBurstPath:
         assert result is True
         flood_cog.main_mod_channel.create_thread.assert_awaited_once()
         _, kwargs = flood_cog.main_mod_channel.create_thread.call_args
-        assert "2 canales" in kwargs["name"]
+        _, send_kwargs = flood_cog.main_mod_channel.create_thread.return_value.send.call_args
+        assert "2 canales" in send_kwargs["embed"].title
 
     async def test_still_warns_a_channel_whose_message_was_already_deleted(
         self, flood_cog, patched_message_delete
@@ -455,10 +457,41 @@ class TestAlertModeration:
 
         flood_cog.main_mod_channel.create_thread.assert_awaited_once()
         _, kwargs = flood_cog.main_mod_channel.create_thread.call_args
-        assert member.mention in kwargs["name"]
+        assert str(member.id) in kwargs["name"]
 
         thread = flood_cog.main_mod_channel.create_thread.return_value
         thread.send.assert_awaited_once()
+
+    async def test_same_user_reuses_the_existing_thread(self, flood_cog):
+        member = make_member(name="alguien")
+
+        for _ in range(3):
+            await flood_cog.alert_moderation(make_context(make_message(author=member)), "Alerta", "scam")
+
+        flood_cog.main_mod_channel.create_thread.assert_awaited_once()
+        thread = flood_cog.main_mod_channel.create_thread.return_value
+        assert thread.send.await_count == 3
+
+    async def test_existing_thread_is_found_by_name_after_restart(self, flood_cog):
+        member = make_member(name="alguien")
+        existing = make_thread(id=42, name=f"Spam - alguien ({member.id})")
+        flood_cog.main_mod_channel.threads = [existing]
+
+        await flood_cog.alert_moderation(make_context(make_message(author=member)), "Alerta", "scam")
+
+        flood_cog.main_mod_channel.create_thread.assert_not_awaited()
+        existing.send.assert_awaited_once()
+
+    async def test_different_users_get_different_threads(self, flood_cog):
+        for _ in range(2):
+            await flood_cog.alert_moderation(make_context(make_message(author=make_member())), "Alerta", "scam")
+        # make_member() ids are shared by default, so only assert the happy path above;
+        # distinct ids must not collide:
+        flood_cog.main_mod_channel.create_thread.reset_mock()
+        await flood_cog.alert_moderation(
+            make_context(make_message(author=make_member(id=12345))), "Alerta", "scam"
+        )
+        flood_cog.main_mod_channel.create_thread.assert_awaited_once()
 
     async def test_unknown_reason_raises(self, flood_cog):
         ctx = make_context(make_message())

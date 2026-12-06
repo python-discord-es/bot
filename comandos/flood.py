@@ -89,6 +89,9 @@ class FloodSpam(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self._main_mod_channel: Optional[discord.TextChannel] = None
+        # user id -> moderation thread, so repeated reports for the same
+        # user land in a single thread.
+        self._user_threads: dict[int, discord.Thread] = {}
 
         # Known spam/scam text and image hashes, plus the short-lived
         # per-author tracking used to detect floods and image bursts.
@@ -553,6 +556,37 @@ class FloodSpam(commands.Cog):
             )
 
         view = ModActionView(ctx.author, self._muted_role)
-        thread = await self.main_mod_channel.create_thread(name=f"{title} - {ctx.author_mention}",
-            auto_archive_duration=60, type=discord.ChannelType.public_thread)
+        thread = self._find_user_thread(ctx.author)
+        if thread is not None:
+            try:
+                await thread.send(embed=embed, view=view, files=files)
+                return
+            except discord.NotFound:
+                # Thread was deleted since we cached it: start a fresh one.
+                self._user_threads.pop(ctx.author.id, None)
+                for f in files:
+                    f.reset()
+        thread = await self.main_mod_channel.create_thread(
+            name=self._thread_name(ctx.author),
+            auto_archive_duration=60,
+            type=discord.ChannelType.public_thread,
+        )
+        self._user_threads[ctx.author.id] = thread
         await thread.send(embed=embed, view=view, files=files)
+
+    @staticmethod
+    def _thread_name(author) -> str:
+        # The trailing "(<id>)" is how we find the thread again after a restart.
+        return f"Spam - {author.display_name} ({author.id})"[:100]
+
+    def _find_user_thread(self, author) -> Optional[discord.Thread]:
+        """Return the existing moderation thread for ``author``, if any."""
+        thread = self._user_threads.get(author.id)
+        if thread is not None:
+            return thread
+        suffix = f"({author.id})"
+        for thread in self.main_mod_channel.threads:
+            if thread.name.endswith(suffix):
+                self._user_threads[author.id] = thread
+                return thread
+        return None

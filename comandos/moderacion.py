@@ -135,6 +135,20 @@ class ApproveButton(
         )
         await cog._aceptar_mensaje(interaction, self.message_id)
 
+        # Only collapse the moderation embed if the post really went out
+        # (_aceptar_mensaje drops it from data_mod on success only).
+        if str(self.message_id) in cog.bot.data_mod or interaction.message is None:
+            return
+        embed = discord.Embed(
+            title=f"{aceptar_emoji} Mensaje aprobado",
+            description=f"Aprobado por {mod.mention} {_mention_or_unknown(author)}.",
+            colour=colors.BRAND,
+        )
+        try:
+            await interaction.message.edit(embed=embed, view=None)
+        except discord.HTTPException:
+            logger.exception("No se pudo editar el mensaje de moderación %s", self.message_id)
+
 
 class RejectButton(
     discord.ui.DynamicItem[discord.ui.Button],
@@ -430,8 +444,8 @@ class Moderacion(commands.Cog):
         # the *original submission's* id in a different channel entirely -
         # before the message below even existed).
         await vp.ch_mod.send(
-            f"{aceptar_emoji} Mensaje `{vp.post_id}` aceptado, "
-            f"enviado al canal {vp.ch_main.mention}\nVer en {sent_message.jump_url}"
+            f"{aceptar_emoji} [Mensaje]({sent_message.jump_url}) aceptado, "
+            f"enviado al canal {vp.ch_main.mention}"
         )
 
     @commands.command(name="aceptar", help="Comando para aceptar mensajes en moderación")

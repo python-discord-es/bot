@@ -579,6 +579,33 @@ class TestApproveButton:
         assert "<@99>" in msg  # make_member()'s fake mention
         moderacion_cog._aceptar_mensaje.assert_awaited_once_with(interaction, 1)
 
+    async def test_approved_post_collapses_the_moderation_embed(
+        self, moderacion_cog, moderacion_channels
+    ):
+        moderacion_cog._aceptar_mensaje = AsyncMock()  # row not pending -> "went out"
+        interaction = make_interaction(channel=moderacion_channels["mod"])
+        interaction.client = SimpleNamespace(get_cog=lambda name: moderacion_cog)
+
+        await ApproveButton(message_id=999).callback(interaction)
+
+        interaction.message.edit.assert_awaited_once()
+        _, kwargs = interaction.message.edit.call_args
+        assert kwargs["view"] is None
+        assert "aprobado" in kwargs["embed"].title.lower()
+        assert not kwargs["embed"].fields
+
+    async def test_failed_approval_keeps_the_moderation_embed(
+        self, moderacion_cog, moderacion_channels
+    ):
+        add_pending_row(moderacion_cog, post_id=1, author_id=99)
+        moderacion_cog._aceptar_mensaje = AsyncMock()  # row still pending -> failed
+        interaction = make_interaction(channel=moderacion_channels["mod"])
+        interaction.client = SimpleNamespace(get_cog=lambda name: moderacion_cog)
+
+        await ApproveButton(message_id=1).callback(interaction)
+
+        interaction.message.edit.assert_not_awaited()
+
     async def test_callback_with_no_longer_pending_row_still_delegates(
         self, moderacion_cog, moderacion_channels
     ):

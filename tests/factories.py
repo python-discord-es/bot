@@ -57,8 +57,8 @@ def make_attachment(content_type="image/png", data=b"fake-image-bytes", filename
     )
 
 
-def make_thread():
-    return SimpleNamespace(send=AsyncMock())
+def make_thread(id=7000, name="thread"):
+    return SimpleNamespace(id=id, name=name, send=AsyncMock())
 
 
 async def _async_history(messages):
@@ -75,6 +75,7 @@ def make_text_channel(id=555, name="general", thread=None, history_messages=None
     channel.mention = f"#{name}"
     channel.category_id = None
     channel.send = AsyncMock()
+    channel.threads = []
     channel.create_thread = AsyncMock(return_value=thread or make_thread())
     channel.purge = AsyncMock()
     channel.delete_messages = AsyncMock()
@@ -187,6 +188,8 @@ def make_interaction(user=None, channel=None):
     interaction = MagicMock(spec=discord.Interaction)
     interaction.user = user if user is not None else make_member()
     interaction.channel = channel if channel is not None else make_text_channel()
+    interaction.message = MagicMock()
+    interaction.message.edit = AsyncMock()
     interaction.response = MagicMock()
     interaction.response.send_message = AsyncMock()
     interaction.response.send_modal = AsyncMock()
