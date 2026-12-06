@@ -1,9 +1,13 @@
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
 
+from comandos.flood import BanButton, ModActionView, UnmuteButton
+
 from tests.factories import (
+    make_interaction,
     make_attachment,
     make_context,
     make_member,
@@ -89,6 +93,19 @@ class TestFloodCheck:
         message.channel.send.assert_awaited_once()
         _, kwargs = message.channel.send.call_args
         assert kwargs["embed"].title.endswith("Alerta de posible SPAM")
+
+    async def test_reaching_flood_limit_reports_handled_and_deletes(
+        self, flood_cog, config, patched_message_delete
+    ):
+        member = make_member(name="repetidor")
+        message = make_message(content="hola hola hola", author=member)
+        ctx = make_context(message)
+
+        results = [await flood_cog.flood_check(ctx) for _ in range(config.FLOOD_LIMIT)]
+
+        assert results[:-1] == [False] * (config.FLOOD_LIMIT - 1)
+        assert results[-1] is True
+        patched_message_delete.assert_awaited_once_with(message)
 
     async def test_different_authors_counted_separately(self, flood_cog, config):
         alice = make_member(name="alice", id=1)
@@ -613,3 +630,217 @@ class TestOnMessagePipeline:
 
         member.add_roles.assert_awaited_once_with(flood_cog.muted_role)
         patched_message_delete.assert_awaited_once_with(message)
+
+
+class TestOnMessageStopsAfterFirstHandler:
+    async def test_flood_produces_a_single_report(self, flood_cog, config):
+        member = make_member(name="repetidor")
+        for _ in range(config.FLOOD_LIMIT):
+            message = make_message(content="hola hola hola", author=member)
+            await flood_cog.on_message(message)
+
+        # Learning the text (flood_check) must not make the very same message
+        # also trip the "known spam" branch.
+        flood_cog.main_mod_channel.create_thread.assert_awaited_once()
+        thread = flood_cog.main_mod_channel.create_thread.return_value
+        thread.send.assert_awaited_once()
+        member.add_roles.assert_awaited_once_with(flood_cog.muted_role)
+
+    async def test_known_spam_that_also_looks_like_a_scam_reports_once(self, flood_cog):
+        text = "discord nitro free http://x"
+        flood_cog.spam.add(text)
+        member = make_member(name="repetidor")
+
+        await flood_cog.on_message(make_message(content=text, author=member))
+
+        thread = flood_cog.main_mod_channel.create_thread.return_value
+        thread.send.assert_awaited_once()
+        member.add_roles.assert_awaited_once_with(flood_cog.muted_role)
+
+    async def test_already_deleted_message_does_not_crash(self, flood_cog, patched_message_delete):
+        patched_message_delete.side_effect = discord.NotFound(
+            MagicMock(status=404, reason="Not Found"), "Unknown Message"
+        )
+        flood_cog.spam.add("mensaje ya conocido como spam")
+        message = make_message(content="mensaje ya conocido como spam")
+
+        await flood_cog.on_message(message)  # must not raise
+
+    async def test_textless_attachment_is_not_known_spam(self, flood_cog):
+        # Regression: the spam log starts with a blank line, which used to be
+        # loaded as the known-spam "message" '' and matched every caption-less post.
+        flood_cog.spam.add("")
+        member = make_member(name="alguien")
+        message = make_message(
+            content="", author=member, attachments=[make_attachment(content_type="application/pdf")]
+        )
+
+        await flood_cog.on_message(message)
+
+        member.add_roles.assert_not_awaited()
+
+    def test_blank_lines_in_the_spam_log_are_not_loaded(self, isolated_logs):
+        isolated_logs.log_spam_file.write_text("\nhola\n\n")
+
+        assert isolated_logs.get_spam_messages() == {"hola"}
+
+    async def test_direct_messages_are_ignored(self, flood_cog):
+        member = make_member(name="alguien")
+        message = make_message(content="discord nitro free http://x", author=member, guild=None)
+
+        await flood_cog.on_message(message)
+
+        member.add_roles.assert_not_awaited()
+
+
+def _report_interaction(flood_cog, ref="", thread=True, moderator=True):
+    """An interaction coming from a button on a spam report embed."""
+    interaction = make_interaction(
+        user=make_member(name="mod", id=5, roles=[flood_cog.coord_role] if moderator else [])
+    )
+    interaction.client = MagicMock()
+    interaction.client.get_cog = lambda name: flood_cog
+    interaction.message.embeds = [discord.Embed().set_footer(text=ref)] if ref else []
+    if thread:
+        interaction.channel = MagicMock(spec=discord.Thread)
+        interaction.channel.id = 7000
+        interaction.channel.edit = AsyncMock()
+    return interaction
+
+
+class TestReportButtons:
+    async def test_view_buttons_encode_the_user_in_the_custom_id(self):
+        view = ModActionView(1234)
+
+        ids = {item.item.custom_id for item in view.children}
+
+        assert ids == {"flood:ban:1234", "flood:unmute:1234"}
+
+    @pytest.mark.parametrize("button", [BanButton, UnmuteButton])
+    async def test_non_moderators_are_refused(self, flood_cog, button):
+        interaction = _report_interaction(flood_cog, moderator=False)
+
+        await button(1234).callback(interaction)
+
+        interaction.response.send_message.assert_awaited_once()
+        assert interaction.response.send_message.call_args.kwargs["ephemeral"] is True
+        interaction.response.defer.assert_not_awaited()
+        interaction.guild.ban.assert_not_awaited()
+        interaction.edit_original_response.assert_not_awaited()
+        interaction.channel.edit.assert_not_awaited()
+
+    async def test_ban_bans_collapses_and_archives(self, flood_cog):
+        interaction = _report_interaction(flood_cog)
+
+        await BanButton(1234).callback(interaction)
+
+        interaction.guild.ban.assert_awaited_once()
+        assert interaction.guild.ban.call_args.args[0].id == 1234
+        _, kwargs = interaction.edit_original_response.call_args
+        assert kwargs["view"] is None
+        assert "baneado" in kwargs["embed"].title.lower()
+        interaction.channel.edit.assert_awaited_once_with(archived=True)
+
+    async def test_failed_ban_keeps_the_report_open(self, flood_cog):
+        interaction = _report_interaction(flood_cog)
+        interaction.guild.ban.side_effect = discord.Forbidden(
+            MagicMock(status=403, reason="Forbidden"), "Missing Permissions"
+        )
+
+        await BanButton(1234).callback(interaction)
+
+        interaction.edit_original_response.assert_not_awaited()
+        interaction.channel.edit.assert_not_awaited()
+        interaction.followup.send.assert_awaited_once()
+
+    async def test_unmute_removes_role_forgets_spam_and_archives(self, flood_cog, isolated_logs):
+        flood_cog.add_spam_message("texto de un falso positivo")
+        digest = flood_cog._hash_bytes(b"img")
+        flood_cog.add_spam_image_hash(digest)
+        ref = f"ref:{flood_cog._hash_text('texto de un falso positivo')}|{digest}"
+        interaction = _report_interaction(flood_cog, ref=ref)
+        member = make_member(id=1234)
+        interaction.guild.fetch_member = AsyncMock(return_value=member)
+
+        await UnmuteButton(1234).callback(interaction)
+
+        member.remove_roles.assert_awaited_once_with(flood_cog.muted_role)
+        assert "texto de un falso positivo" not in flood_cog.spam
+        assert digest not in flood_cog.image_spam
+        assert "falso positivo" not in isolated_logs.log_spam_file.read_text()
+        assert digest not in isolated_logs.log_image_spam_file.read_text()
+        interaction.channel.edit.assert_awaited_once_with(archived=True)
+
+    async def test_unmute_still_resolves_if_the_user_left(self, flood_cog):
+        interaction = _report_interaction(flood_cog)
+        interaction.guild.fetch_member = AsyncMock(
+            side_effect=discord.NotFound(MagicMock(status=404, reason="x"), "Unknown Member")
+        )
+
+        await UnmuteButton(1234).callback(interaction)
+
+        interaction.edit_original_response.assert_awaited_once()
+
+
+class TestForgetSpam:
+    def test_unrelated_ref_removes_nothing(self, flood_cog):
+        flood_cog.add_spam_message("otro texto")
+
+        assert flood_cog.forget_spam("") == 0
+        assert flood_cog.forget_spam(f"ref:{flood_cog._hash_text('no existe')}|") == 0
+        assert "otro texto" in flood_cog.spam
+
+    def test_only_the_referenced_entries_are_removed(self, flood_cog, isolated_logs):
+        flood_cog.add_spam_message("se queda")
+        flood_cog.add_spam_message("se va")
+
+        removed = flood_cog.forget_spam(f"ref:{flood_cog._hash_text('se va')}|")
+
+        assert removed == 1
+        assert flood_cog.spam == {"se queda"}
+        assert "se queda" in isolated_logs.log_spam_file.read_text().splitlines()
+        assert "se va" not in isolated_logs.log_spam_file.read_text().splitlines()
+
+
+class TestReportContents:
+    async def test_report_carries_account_age_and_ref_footer(self, flood_cog):
+        member = make_member(name="alguien")
+        member.created_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        member.joined_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        ctx = make_context(make_message(content="discord nitro free http://x", author=member))
+
+        await flood_cog.alert_moderation(ctx, "Alerta", "scam")
+
+        thread = flood_cog.main_mod_channel.create_thread.return_value
+        _, kwargs = thread.send.call_args
+        embed = kwargs["embed"]
+        fields = {f.name: f.value for f in embed.fields}
+        assert "Cuenta creada" in fields["Cuenta"]
+        assert "Se unió al servidor" in fields["Cuenta"]
+        assert embed.footer.text.startswith(f"ref:{flood_cog._hash_text(ctx.content)}|")
+
+    async def test_report_without_known_dates_has_no_account_field(self, flood_cog):
+        ctx = make_context(make_message(content="x" * 10))
+
+        await flood_cog.alert_moderation(ctx, "Alerta", "scam")
+
+        thread = flood_cog.main_mod_channel.create_thread.return_value
+        _, kwargs = thread.send.call_args
+        assert "Cuenta" not in {f.name for f in kwargs["embed"].fields}
+
+
+class TestThreadLookup:
+    async def test_archived_thread_is_found_and_reopened(self, flood_cog):
+        member = make_member(name="alguien")
+        archived = make_thread(id=43, name=f"Spam - alguien ({member.id})", archived=True)
+
+        async def _archived(**kw):
+            yield archived
+
+        flood_cog.main_mod_channel.archived_threads = MagicMock(side_effect=_archived)
+
+        await flood_cog.alert_moderation(make_context(make_message(author=member)), "Alerta", "scam")
+
+        flood_cog.main_mod_channel.create_thread.assert_not_awaited()
+        archived.edit.assert_awaited_once_with(archived=False)
+        archived.send.assert_awaited_once()

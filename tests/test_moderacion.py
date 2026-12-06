@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -17,6 +18,7 @@ from tests.factories import (
     make_ctx,
     make_interaction,
     make_member,
+    make_text_channel,
     read_last_csv_row,
 )
 
@@ -677,3 +679,88 @@ class TestRejectModal:
         cog._rechazar_mensaje.assert_awaited_once_with(
             interaction, 5, "no cumple los requisitos"
         )
+
+
+class TestPendingReminders:
+    async def test_overdue_post_is_reminded_once(self, moderacion_cog, moderacion_channels, config):
+        row = add_pending_row(moderacion_cog, post_id=1)
+        row["date"] = str(datetime.now() - timedelta(hours=config.PENDING_REMINDER_HOURS + 1))
+        mod = moderacion_channels["mod"]
+
+        await moderacion_cog.run_reminders_once()
+        await moderacion_cog.run_reminders_once()
+
+        mod.send.assert_awaited_once()
+        assert "`1`" in mod.send.call_args.args[0]
+
+    async def test_recent_post_is_not_reminded(self, moderacion_cog, moderacion_channels):
+        add_pending_row(moderacion_cog, post_id=1)["date"] = str(datetime.now())
+
+        await moderacion_cog.run_reminders_once()
+
+        moderacion_channels["mod"].send.assert_not_awaited()
+
+    async def test_handled_posts_are_forgotten_not_reminded(
+        self, moderacion_cog, moderacion_channels, config
+    ):
+        add_pending_row(moderacion_cog, post_id=1)["date"] = "2000-01-01 00:00:00"
+        await moderacion_cog.run_reminders_once()
+        del moderacion_cog.bot.data_mod["1"]
+
+        await moderacion_cog.run_reminders_once()
+
+        assert moderacion_cog._reminded == set()
+
+    async def test_bad_date_is_skipped(self, moderacion_cog, moderacion_channels):
+        add_pending_row(moderacion_cog, post_id=1)["date"] = "no es una fecha"
+
+        await moderacion_cog.run_reminders_once()
+
+        moderacion_channels["mod"].send.assert_not_awaited()
+
+
+class TestOfertasExpiry:
+    @staticmethod
+    def _setup(moderacion_cog, config, monkeypatch, days=30, messages=()):
+        main = make_text_channel(id=777, name="ofertas", history_messages=list(messages))
+        moderacion_cog.bot.channels[777] = main
+        monkeypatch.setattr(
+            config, "CHANNELS", {**config.CHANNELS, "ofertas": {"main": 777, "moderation": 1, "submission": 2}}
+        )
+        monkeypatch.setattr(config, "OFERTAS_EXPIRY_DAYS", days)
+        moderacion_cog.bot.user = SimpleNamespace(id=config.BOT_ID)
+        return main
+
+    @staticmethod
+    def _msg(author_id, content):
+        return SimpleNamespace(
+            author=SimpleNamespace(id=author_id), content=content, id=1, delete=AsyncMock()
+        )
+
+    async def test_disabled_by_default(self, moderacion_cog, config, monkeypatch):
+        main = self._setup(moderacion_cog, config, monkeypatch, days=None)
+
+        assert await moderacion_cog.run_expiry_once() == 0
+        main.history.assert_not_called()
+
+    async def test_only_the_bots_published_posts_are_deleted(self, moderacion_cog, config, monkeypatch):
+        ours = self._msg(config.BOT_ID, "> [Enviado por <@1>]\nSe busca dev")
+        other_bot_text = self._msg(config.BOT_ID, "Mensaje de Coordinación")
+        human = self._msg(42, "> [Enviado por <@1>]\nimitación")
+        self._setup(moderacion_cog, config, monkeypatch, messages=[ours, other_bot_text, human])
+
+        assert await moderacion_cog.run_expiry_once() == 1
+
+        ours.delete.assert_awaited_once()
+        other_bot_text.delete.assert_not_awaited()
+        human.delete.assert_not_awaited()
+
+    async def test_scans_a_bounded_window_ending_at_the_cutoff(self, moderacion_cog, config, monkeypatch):
+        main = self._setup(moderacion_cog, config, monkeypatch, days=30)
+        now = datetime(2026, 6, 30, tzinfo=timezone.utc)
+
+        await moderacion_cog.run_expiry_once(now=now)
+
+        _, kwargs = main.history.call_args
+        assert kwargs["before"] == now - timedelta(days=30)
+        assert kwargs["after"] == now - timedelta(days=37)

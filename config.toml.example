@@ -8,6 +8,13 @@ log_file="..."
 channel_id=
 role="..."
 muted_role="..."
+# Optional. Hours a submission may wait before coordination is reminded once.
+# pending_reminder_hours=24
+
+[expiry]
+# Optional, opt-in. Delete the published copy of an oferta this many days
+# after it was posted. Leave it out to keep ofertas forever.
+# ofertas_days=30
 
 [server]
 guild=

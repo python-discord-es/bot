@@ -65,3 +65,11 @@ def retencion_cog(isolated_logs, coord_role):
     cog = Retencion(bot)
     cog._coord_role = coord_role
     return cog
+
+
+@pytest.fixture
+def alertas_cog(isolated_logs, mod_channel, monkeypatch, config):
+    from comandos.alertas import Alertas
+
+    monkeypatch.setattr(config, "MOD_MAIN", mod_channel.id)
+    return Alertas(make_bot(channels={mod_channel.id: mod_channel}))

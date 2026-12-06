@@ -51,6 +51,12 @@ class Config(metaclass=Singleton):
             # Data-retention policy (see comandos/retencion.py): personal-data
             # logs older than this are deleted daily.
             self.RETENTION_DAYS = 30
+            # Hours a submission may sit pending before coordination gets
+            # one reminder about it (comandos/moderacion.py).
+            self.PENDING_REMINDER_HOURS = config["moderation"].get("pending_reminder_hours", 24)
+            # Optional: delete the bot's published copy of an oferta after this
+            # many days. Absent = never expire (the feature is opt-in).
+            self.OFERTAS_EXPIRY_DAYS = config.get("expiry", {}).get("ofertas_days")
         except KeyError:
             logger.error(
                 "Error while reading the configuration file. "
@@ -130,8 +136,13 @@ class Config(metaclass=Singleton):
         d = set()
         with open(self.log_spam_file) as f:
             for line in f.readlines():
-                logger.debug("Loaded known spam message: %r", line.strip())
-                d.add(line.strip())
+                line = line.strip()
+                # The file is created with a blank line (and may have more):
+                # an empty "known spam message" would match every textless
+                # message, e.g. an image posted without a caption.
+                if line:
+                    logger.debug("Loaded known spam message: %r", line)
+                    d.add(line)
         logger.debug("get_spam_messages: %s", d)
         return d
 

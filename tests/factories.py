@@ -57,8 +57,10 @@ def make_attachment(content_type="image/png", data=b"fake-image-bytes", filename
     )
 
 
-def make_thread(id=7000, name="thread"):
-    return SimpleNamespace(id=id, name=name, send=AsyncMock())
+def make_thread(id=7000, name="thread", archived=False):
+    return SimpleNamespace(
+        id=id, name=name, archived=archived, send=AsyncMock(), edit=AsyncMock()
+    )
 
 
 async def _async_history(messages):
@@ -76,6 +78,7 @@ def make_text_channel(id=555, name="general", thread=None, history_messages=None
     channel.category_id = None
     channel.send = AsyncMock()
     channel.threads = []
+    channel.archived_threads = MagicMock(side_effect=lambda **kw: _async_history([]))
     channel.create_thread = AsyncMock(return_value=thread or make_thread())
     channel.purge = AsyncMock()
     channel.delete_messages = AsyncMock()
@@ -105,10 +108,13 @@ def make_message(
     mentions=None,
     role_mentions=None,
     id=999,
+    guild=True,
 ):
     return SimpleNamespace(
         id=id,
         content=content,
+        # ``guild=None`` simulates a DM.
+        guild=SimpleNamespace(id=1) if guild is True else guild,
         author=author if author is not None else make_member(),
         channel=channel if channel is not None else make_text_channel(),
         attachments=attachments if attachments is not None else [],
@@ -194,6 +200,13 @@ def make_interaction(user=None, channel=None):
     interaction.response.send_message = AsyncMock()
     interaction.response.send_modal = AsyncMock()
     interaction.response.edit_message = AsyncMock()
+    interaction.response.defer = AsyncMock()
+    interaction.edit_original_response = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+    interaction.guild = MagicMock()
+    interaction.guild.ban = AsyncMock()
+    interaction.guild.fetch_member = AsyncMock()
     return interaction
 
 

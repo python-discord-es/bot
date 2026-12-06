@@ -3,12 +3,12 @@ import asyncio
 import base64
 import csv
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from typing import Optional
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 import colors
 from configuration import Config
@@ -16,6 +16,10 @@ from utils import get_message_to_moderate, aceptar_emoji, rechazar_emoji
 
 config = Config()
 logger = logging.getLogger(__name__)
+
+# Start of every accepted post the bot publishes; also how expire_ofertas()
+# recognises its own posts without having to keep a list of message ids.
+PUBLISHED_PREFIX = "> [Enviado por "
 
 
 def _encode_message(content: str) -> str:
@@ -200,6 +204,9 @@ class Moderacion(commands.Cog):
         self._msg_enc = None
         self.channels = {}
         self.guild = None
+        self._coord_role = None
+        # Pending posts coordination was already reminded about (per run).
+        self._reminded: set = set()
 
     def _resolve_author(self, ctx) -> discord.User | discord.Member:
         return ctx.user if isinstance(ctx, discord.Interaction) else ctx.author
@@ -377,6 +384,112 @@ class Moderacion(commands.Cog):
                         "main": values["main"],
                     }
 
+    async def cog_load(self):
+        self.remind_pending.start()
+        self.expire_ofertas.start()
+
+    async def cog_unload(self):
+        self.remind_pending.cancel()
+        self.expire_ofertas.cancel()
+
+    @tasks.loop(hours=1)
+    async def remind_pending(self):
+        await self.run_reminders_once()
+
+    @remind_pending.before_loop
+    async def _before_remind_pending(self):
+        await self.bot.wait_until_ready()
+
+    def _coord_role_mention(self) -> str:
+        if self._coord_role is None and self.guild is not None:
+            self._coord_role = discord.utils.get(
+                getattr(self.guild, "roles", []), name=config.MOD_ROLE
+            )
+        return self._coord_role.mention if self._coord_role else ""
+
+    async def run_reminders_once(self, now=None):
+        """One reminder per overdue pending post, grouped into one message
+        per moderation channel (the role is pinged, never the author)."""
+        now = now or datetime.now()
+        limit = timedelta(hours=config.PENDING_REMINDER_HOURS)
+        # Forget posts that were handled since.
+        self._reminded &= set(self.bot.data_mod)
+
+        overdue: dict = {}
+        for post_id, row in self.bot.data_mod.items():
+            if post_id in self._reminded:
+                continue
+            try:
+                age = now - datetime.fromisoformat(row["date"])
+            except ValueError:
+                continue
+            if age < limit:
+                continue
+            key = row["channel"].replace("envio-", "")
+            if key not in config.CHANNELS:
+                continue
+            overdue.setdefault(key, []).append((post_id, age))
+
+        for key, posts in overdue.items():
+            channel = self.bot.get_channel(config.CHANNELS[key]["moderation"])
+            if channel is None:
+                continue
+            lines = "\n".join(
+                f"- `{post_id}` (hace {int(age.total_seconds() // 3600)} h)"
+                for post_id, age in posts
+            )
+            role = self._coord_role_mention()
+            try:
+                await channel.send(
+                    f"\N{ALARM CLOCK} {role} Hay {len(posts)} mensaje(s) pendiente(s) de "
+                    f"moderación por más de {config.PENDING_REMINDER_HOURS} h:\n{lines}"
+                )
+            except discord.HTTPException:
+                logger.exception("No se pudo enviar el recordatorio a %s", channel)
+                continue
+            self._reminded.update(post_id for post_id, _ in posts)
+
+    @tasks.loop(hours=24)
+    async def expire_ofertas(self):
+        await self.run_expiry_once()
+
+    @expire_ofertas.before_loop
+    async def _before_expire_ofertas(self):
+        await self.bot.wait_until_ready()
+
+    async def run_expiry_once(self, now=None) -> int:
+        """Delete the bot's published ofertas older than
+        ``config.OFERTAS_EXPIRY_DAYS`` (no-op unless that is set).
+
+        Stateless: only looks at a one-week window of messages that crossed
+        the threshold since the last run, so it never rescans the channel's
+        whole history and survives restarts/missed days without a log.
+        """
+        days = config.OFERTAS_EXPIRY_DAYS
+        if not days or "ofertas" not in config.CHANNELS:
+            return 0
+        channel = self.bot.get_channel(config.CHANNELS["ofertas"]["main"])
+        if channel is None:
+            return 0
+
+        cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+        deleted = 0
+        async for message in channel.history(
+            after=cutoff - timedelta(days=7), before=cutoff, limit=None
+        ):
+            if message.author.id != self.bot.user.id:
+                continue
+            if not message.content.startswith(PUBLISHED_PREFIX):
+                continue
+            try:
+                await message.delete()
+                deleted += 1
+            except discord.HTTPException:
+                logger.exception("No se pudo borrar la oferta expirada %s", message.id)
+        if deleted:
+            logger.info("Expiry: deleted %d oferta(s) older than %d day(s)", deleted, days)
+        return deleted
+
     @commands.Cog.listener()
     async def on_message(self, message):
         if message.content.startswith("%limpia"):
@@ -423,7 +536,7 @@ class Moderacion(commands.Cog):
         # the pending queue, so nothing showed it never actually went out.
         try:
             sent_message = await vp.ch_main.send(
-                f"> [Enviado por {vp.author.mention}]\n{vp.message_dec}"
+                f"{PUBLISHED_PREFIX}{vp.author.mention}]\n{vp.message_dec}"
             )
         except Exception:
             logger.exception(

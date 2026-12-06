@@ -2,6 +2,7 @@ import asyncio
 import csv
 import discord
 import logging
+import sys
 from discord.ext import commands
 from datetime import datetime
 
@@ -12,17 +13,18 @@ from utils import read_csv_dicts
 from comandos.ping import Ping
 from comandos.moderacion import Moderacion, ApproveButton, RejectButton
 from comandos.ayuda import Ayuda
-from comandos.flood import FloodSpam
+from comandos.flood import FloodSpam, BanButton, UnmuteButton
 from comandos.limpia import Limpia
 from comandos.archivar import Archivar
 from comandos.enviar import Enviar
 from comandos.retencion import Retencion
 from comandos.exportar import Exportar
+from comandos.alertas import Alertas
 
 # Every cog to register on startup. Add a class here (and to the imports
 # above) to wire up a new command/listener group - nothing else needs to
 # change.
-COGS = (Ping, Ayuda, Limpia, Archivar, Moderacion, FloodSpam, Enviar, Retencion, Exportar)
+COGS = (Ping, Ayuda, Limpia, Archivar, Moderacion, FloodSpam, Enviar, Retencion, Exportar, Alertas)
 
 # Global instance of the server
 guild = None
@@ -82,6 +84,17 @@ async def on_command_error(msg, error):
         logger.error("Unhandled command error", exc_info=error)
 
 
+@bot.event
+async def on_error(event_method, *args, **kwargs):
+    """Errors raised inside event listeners (on_message etc.): log them, and
+    tell the moderation channel instead of leaving them only in bot.log."""
+    error = sys.exc_info()[1]
+    logger.error("Unhandled error in %s", event_method, exc_info=error)
+    alertas = bot.get_cog("Alertas")
+    if alertas is not None and error is not None:
+        await alertas.report(event_method, error)
+
+
 async def main():
     # Reading data
     data_mod = read_csv_dicts(config.log_mod_file)
@@ -103,7 +116,7 @@ async def main():
     # clicks on messages sent before this process started to keep working
     # (see comandos/moderacion.py's ApproveButton docstring for why
     # timeout=None alone doesn't already do this).
-    bot.add_dynamic_items(ApproveButton, RejectButton)
+    bot.add_dynamic_items(ApproveButton, RejectButton, BanButton, UnmuteButton)
 
     for cog_cls in COGS:
         await bot.add_cog(cog_cls(bot))

@@ -11,39 +11,15 @@ pip install -r requirements.txt
 python bot.py
 ```
 
-Actualmente el bot utilizado en el servidor tiene dos funcionalidades:
+Actualmente el bot utilizado en el servidor tiene estas funcionalidades:
 
- * Encuestas
- * Moderación de canales de anuncios
+ * Moderación de canales de anuncios (eventos y ofertas)
+ * Moderación automática (spam, flood, menciones, imágenes)
+ * Herramientas para el equipo de moderación
+ * Privacidad y datos (RGPD)
 
-El comando `%ayuda` mostrará algo distinto si es ejecutado en el canal
-de `#moderación` u otro canal, para mostrar los comandos aceptados.
-
-## Encuestas
-
-Las encuestas consisten en dos formas:
-
- 1. **Preguntas de Sí y No**:
-    Al enviar solo un argumento el bot asumirá que es una pregunta de Sí y No:
-
-    ```
-    %encuesta "¿Te gusta el té?"
-    ```
-
- 2. **Preguntas con varias opciones**:
-    Al enviar argumentos adicionales, se considerarán como opciones a la
-    pregunta:
-
-    ```
-    %encuesta "¿Qué empanada te gusta más" "Carne" "Queso" "Espinaca"
-    ```
-
-Es muy importante que tanto la pregunta como opciones estén entre comillas
-dobles, para que sean aceptadas como argumentos.
-
-El voto de las encuestas se basa en reacciones al mensaje,
-del cual el `bot` estará a cargo de borrar las reacciones que no corresponden
-a opciones de la votación.
+El comando `%ayuda` mostrará los comandos disponibles para moderación,
+y `%terminos` el enlace a los términos de uso y política de datos.
 
 ## Moderación Canales Anuncios
 
@@ -54,10 +30,14 @@ por ejemplo:
    el bot responderá que el mensaje ya entró en moderación.
    Ambos mensajes serán borrados.
  * `#moderación`, con cada nuevo mensaje de envio-anuncios, el bot publicará
-   un mensaje avisando a los moderadores, incluyendo el mensaje y las opciones
-   para poder `%aceptar` o `%rechazar` el anuncio.
+   un mensaje avisando a los moderadores, con los botones **Aprobar** y
+   **Rechazar** (los botones siguen funcionando aunque el bot se reinicie).
+   También se puede usar `%aceptar ID` y `%rechazar ID razón`.
  * `#anuncios`, el bot publicará los anuncios aceptados en este canal,
-   pero también los mensajes rechazados señalando la razón del rechazo.
+   y avisará en `#envio-anuncios` de los rechazados, señalando la razón.
+
+Al aprobar con el botón, el mensaje de moderación se reduce a un aviso de
+aprobación (sin botones) y el bot confirma con un enlace al anuncio publicado.
 
 Complementariamente en el canal de `#moderación` se podrán utilizar los
 comandos:
@@ -66,17 +46,55 @@ comandos:
  * `%mod ID` mostrar información sobre el anuncio ID.
  * `%limpia N` para borrar N líneas del canal.
 
+Si un anuncio lleva más de 24 horas pendiente, el bot avisa **una vez** al
+rol de coordinación en el canal de moderación correspondiente (configurable
+con `pending_reminder_hours` en `[moderation]`).
+
+Opcionalmente, las ofertas publicadas pueden expirar: con
+`ofertas_days` en la sección `[expiry]` de `config.toml` el bot borra su
+copia publicada de cada oferta pasados esos días. Si no se configura, las
+ofertas no expiran. Ver `config.toml.example`.
+
 ## Moderación automática
 
 En los siguientes casos, el bot silenciará a las personas que rompan
 unas de las siguientes reglas:
 
 * **Spam**: Personas que envien mensajes de *phishing* con palabras como
-  'discord', 'free', 'nitro', etc.
-* **Flood**: Personas que envien el mismo mensaje en menos de una hora,
-  por 3 veces o más.
+  'discord', 'free', 'nitro', etc., o un mensaje ya conocido como spam.
+* **Flood**: Personas que envien el mismo mensaje 3 veces o más dentro de
+  una ventana de 30 minutos (el contador se reinicia cada 30 minutos).
 * **Menciones**: Personas que envían mensajes con 3 menciones o más
   a roles o personas.
+* **Imágenes**: Personas que envían mensajes con 2 imágenes o más en 2
+  canales distintos en menos de 5 minutos (posible cuenta comprometida), o
+  una imagen ya conocida como spam.
+
+Cada detección se reporta en el canal de moderación (`channel_id`), en
+**un hilo por persona**: si la misma cuenta genera varias alertas, todas
+quedan en el mismo hilo. El reporte incluye cuándo se creó la cuenta y
+cuándo entró al servidor, y los botones:
+
+ * **Banear Usuario**: banea a la persona.
+ * **Desmutear**: quita el rol *Muted*. Además, como el mensaje (o las
+   imágenes) ya se habían guardado como spam conocido al detectarlo, se
+   eliminan de esa lista para que un falso positivo no se repita.
+
+Al usar cualquiera de los dos, el reporte se reduce a una línea con el
+resultado y el hilo se archiva. Si la misma persona vuelve a ser reportada,
+el hilo se reabre.
+
+## Herramientas de moderación
+
+Solo para el rol de coordinación:
+
+ * `%enviar #canal mensaje`: envía un mensaje de coordinación a un canal.
+ * `%archivar #canal` y `%archivar_categoria categoría`: archivan los
+   mensajes de un canal (o de una categoría) en un CSV en el canal de
+   moderación.
+ * `%limpia N`: borra N mensajes.
+ * Los errores inesperados del bot se publican en el canal de moderación
+   (el detalle completo queda en `bot.log`).
 
 ## Privacidad y datos
 

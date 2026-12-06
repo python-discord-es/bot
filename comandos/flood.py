@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import time
+from datetime import datetime
 
 from dataclasses import dataclass
 from io import BytesIO
@@ -17,6 +18,9 @@ from typing import Optional
 
 config = Config()
 logger = logging.getLogger(__name__)
+
+# Footer prefix on spam reports: "ref:<sha256 of the text>|<image sha256>,...".
+REF_PREFIX = "ref:"
 
 SPAM_WORDS = [
     ("discord", "nitro", "free", "http"),
@@ -66,23 +70,140 @@ class MessageContext:
         return self.message.author.mention
 
 
-# Modal view to 'ban' or 'remove role' from users that get reported
-# as spam.
+def _collapsed_embed(title: str, description: str) -> discord.Embed:
+    return discord.Embed(title=title, description=description, colour=colors.BRAND)
+
+
+async def _resolve_report(interaction: discord.Interaction, title: str, description: str):
+    """Collapse the clicked report down to a one-line outcome (no buttons),
+    and archive the thread it lives in - the case is closed."""
+    await interaction.edit_original_response(
+        embed=_collapsed_embed(title, description), view=None, attachments=[]
+    )
+    if isinstance(interaction.channel, discord.Thread):
+        try:
+            await interaction.channel.edit(archived=True)
+        except discord.HTTPException:
+            logger.exception("No se pudo archivar el hilo %s", interaction.channel.id)
+
+
+async def _require_moderator(interaction: discord.Interaction) -> bool:
+    """The report lives in a moderators-only channel, but a button click is
+    still checked against the moderation role (``[moderation] role``)."""
+    user = interaction.user
+    if isinstance(user, discord.Member) and any(r.name == config.MOD_ROLE for r in user.roles):
+        return True
+    await interaction.response.send_message(
+        "No tienes el rol necesario para usar este botón.", ephemeral=True
+    )
+    return False
+
+
+def _report_ref(interaction: discord.Interaction) -> str:
+    """The ``ref:`` footer alert_moderation() puts on every report: what the
+    bot learned from the flagged message, so a false positive can unlearn it."""
+    embeds = getattr(interaction.message, "embeds", None) or []
+    footer = embeds[0].footer.text if embeds and embeds[0].footer else ""
+    return footer if footer and footer.startswith(REF_PREFIX) else ""
+
+
+class BanButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"flood:ban:(?P<user_id>[0-9]+)",
+):
+    """Persistent (survives restarts): the target is encoded in the
+    ``custom_id`` instead of living in a view instance in memory. See
+    ``ApproveButton`` in comandos/moderacion.py for the full rationale."""
+
+    def __init__(self, user_id: int):
+        super().__init__(
+            discord.ui.Button(
+                label="Banear Usuario",
+                style=discord.ButtonStyle.danger,
+                custom_id=f"flood:ban:{user_id}",
+            )
+        )
+        self.user_id = user_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match, /):
+        return cls(int(match["user_id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        if not await _require_moderator(interaction):
+            return
+        await interaction.response.defer()
+        try:
+            await interaction.guild.ban(
+                discord.Object(id=self.user_id),
+                reason=f"Baneado por un moderador: {interaction.user}",
+            )
+        except discord.HTTPException:
+            logger.exception("No se pudo banear a %s", self.user_id)
+            await interaction.followup.send(
+                f"\N{WARNING SIGN} No se pudo banear a <@{self.user_id}>. Revisa bot.log.",
+                ephemeral=True,
+            )
+            return
+        await _resolve_report(
+            interaction,
+            "\N{HAMMER} Usuario baneado",
+            f"<@{self.user_id}> fue baneado por {interaction.user.mention}.",
+        )
+
+
+class UnmuteButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"flood:unmute:(?P<user_id>[0-9]+)",
+):
+    """Also the "this was a false positive" signal: the flagged message
+    (and any image hashes) were learned as spam at detection time, so
+    unmuting makes the bot forget them again."""
+
+    def __init__(self, user_id: int):
+        super().__init__(
+            discord.ui.Button(
+                label="Desmutear",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"flood:unmute:{user_id}",
+            )
+        )
+        self.user_id = user_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match, /):
+        return cls(int(match["user_id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        if not await _require_moderator(interaction):
+            return
+        await interaction.response.defer()
+        cog = interaction.client.get_cog("FloodSpam")
+        member = None
+        try:
+            member = await interaction.guild.fetch_member(self.user_id)
+        except discord.NotFound:
+            pass
+        if member is not None and cog is not None and cog._muted_role is not None:
+            await member.remove_roles(cog._muted_role)
+
+        forgotten = cog.forget_spam(_report_ref(interaction)) if cog is not None else 0
+        detail = (
+            f" Se eliminó {forgotten} entrada(s) de la lista de spam conocido."
+            if forgotten else ""
+        )
+        await _resolve_report(
+            interaction,
+            "\N{OPEN LOCK} Usuario desmuteado",
+            f"<@{self.user_id}> fue desmuteado por {interaction.user.mention}.{detail}",
+        )
+
+
 class ModActionView(discord.ui.View):
-    def __init__(self, author: discord.Member, muted_role: discord.Role):
-        super().__init__(timeout=None)  # None = buttons never expire
-        self.author = author
-        self.muted_role = muted_role
-
-    @discord.ui.button(label="Banear Usuario", style=discord.ButtonStyle.danger)
-    async def ban_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.author.ban(reason=f"Baneado por un moderador: {interaction.user.mention}")
-        await interaction.response.send_message(f"{self.author.mention} fue baneado por moderación {interaction.user}.", ephemeral=True)
-
-    @discord.ui.button(label="Desmutear", style=discord.ButtonStyle.secondary)
-    async def remove_role_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.author.remove_roles(self.muted_role)
-        await interaction.response.send_message(f"{self.author.mention} ha sido desmuteado por moderación: {interaction.user.mention}.", ephemeral=True)
+    def __init__(self, user_id: int):
+        super().__init__(timeout=None)
+        self.add_item(BanButton(user_id))
+        self.add_item(UnmuteButton(user_id))
 
 
 class FloodSpam(commands.Cog):
@@ -136,7 +257,7 @@ class FloodSpam(commands.Cog):
 
         self.clear_messages.start()
 
-    # Remove messages every hour
+    # Reset the flood/image-burst trackers every 30 minutes
     @tasks.loop(seconds=60 * 30)
     async def clear_messages(self):
         self.normal = {}
@@ -148,6 +269,10 @@ class FloodSpam(commands.Cog):
         await self.bot.process_commands(message)
 
         if message.author.bot or message.author.id == config.BOT_ID:
+            return
+
+        # Moderation only applies to server messages (DMs have no roles or guild).
+        if message.guild is None:
             return
 
         # Ignore short, textless messages, unless they carry attachments
@@ -167,7 +292,7 @@ class FloodSpam(commands.Cog):
         if await self.flood_check(ctx):
             return
 
-        if ctx.content in self.spam:
+        if ctx.content and ctx.content in self.spam:
             await self.alert_moderation(
                 ctx,
                 "Alerta de SPAM (Mensaje conocido)",
@@ -177,7 +302,7 @@ class FloodSpam(commands.Cog):
             # Set muted role
             await ctx.author.add_roles(self.muted_role)
 
-            await discord.Message.delete(message)
+            await self._delete_message(message)
             msg = (
                 f"El mensaje del usuario {ctx.author_mention} fue borrado por ser un "
                 "mensaje detectado previamente como spam.\n"
@@ -188,11 +313,12 @@ class FloodSpam(commands.Cog):
                 colour=colors.BRAND,
             )
             await ctx.channel.send(embed=embed, delete_after = 60)
+            return
 
         # Check first more than 3 mentions
         if await self.mention_check(ctx):
             self.add_spam_message(ctx.content)
-            await discord.Message.delete(message)
+            await self._delete_message(message)
             msg = (
                 f"El mensaje del usuario {ctx.author_mention} fue borrado por tener muchas "
                 "menciones y podría ser un engaño.\nEvita `hacer click` en enlaces de "
@@ -204,10 +330,11 @@ class FloodSpam(commands.Cog):
                 colour=colors.BRAND,
             )
             await ctx.channel.send(embed=embed, delete_after=300)
+            return
 
         if await self.spam_check(ctx):
             self.add_spam_message(ctx.content)
-            await discord.Message.delete(message)
+            await self._delete_message(message)
             msg = (
                 f"El mensaje del usuario {ctx.author_mention} fue borrado y podría ser "
                 "un engaño.\nEvita `hacer click` en enlaces de **usuarios que no conozcas**."
@@ -283,6 +410,18 @@ class FloodSpam(commands.Cog):
                     )
                     # Send message notifying the user is muted
                     await ctx.channel.send(embed=embed, delete_after = 120)
+                    await self._delete_message(ctx.message)
+                    return True
+
+        return False
+
+    @staticmethod
+    async def _delete_message(message: discord.Message):
+        """Delete ``message``, tolerating it already being gone."""
+        try:
+            await discord.Message.delete(message)
+        except discord.NotFound:
+            logger.debug("_delete_message: message %s already gone", message.id)
 
     @staticmethod
     def _hash_bytes(data: bytes) -> str:
@@ -555,10 +694,22 @@ class FloodSpam(commands.Cog):
                 inline=False,
             )
 
-        view = ModActionView(ctx.author, self._muted_role)
-        thread = self._find_user_thread(ctx.author)
+        info = self._account_info(ctx.author)
+        if info:
+            embed.add_field(name="Cuenta", value=info, inline=False)
+
+        # What was learned from this message, so Desmutear can unlearn it.
+        digests = ",".join(self._hash_bytes(d) for d in image_bytes or [])
+        text_ref = self._hash_text(ctx.content) if ctx.content else ""
+        if text_ref or digests:
+            embed.set_footer(text=f"{REF_PREFIX}{text_ref}|{digests}")
+
+        view = ModActionView(ctx.author.id)
+        thread = await self._find_user_thread(ctx.author)
         if thread is not None:
             try:
+                if thread.archived:
+                    await thread.edit(archived=False)
                 await thread.send(embed=embed, view=view, files=files)
                 return
             except discord.NotFound:
@@ -575,17 +726,69 @@ class FloodSpam(commands.Cog):
         await thread.send(embed=embed, view=view, files=files)
 
     @staticmethod
+    def _hash_text(text: str) -> str:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _account_info(author) -> str:
+        """Account/server age as Discord relative timestamps. Computed from
+        data already on the message (the user id snowflake and the member
+        payload), nothing is stored."""
+        lines = []
+        created = getattr(author, "created_at", None)
+        if isinstance(created, datetime):
+            lines.append(f"Cuenta creada {discord.utils.format_dt(created, 'R')}")
+        joined = getattr(author, "joined_at", None)
+        if isinstance(joined, datetime):
+            lines.append(f"Se unió al servidor {discord.utils.format_dt(joined, 'R')}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _drop_line(path, value) -> None:
+        with open(path) as f:
+            lines = f.read().splitlines()
+        with open(path, "w") as f:
+            f.write("".join(f"{line}\n" for line in lines if line != value))
+
+    def forget_spam(self, ref: str) -> int:
+        """Undo what a report taught the bot (see ``REF_PREFIX``). Returns
+        how many known-spam entries (texts + image hashes) were removed."""
+        if not ref.startswith(REF_PREFIX):
+            return 0
+        text_ref, _, images = ref[len(REF_PREFIX):].partition("|")
+        removed = 0
+        if text_ref:
+            for text in [t for t in self.spam if self._hash_text(t) == text_ref]:
+                self.spam.discard(text)
+                self._drop_line(config.log_spam_file, text)
+                removed += 1
+        for digest in filter(None, images.split(",")):
+            if digest in self.image_spam:
+                self.image_spam.discard(digest)
+                self._drop_line(config.log_image_spam_file, digest)
+                removed += 1
+        if removed:
+            logger.info("forget_spam: removed %d entrie(s)", removed)
+        return removed
+
+    @staticmethod
     def _thread_name(author) -> str:
         # The trailing "(<id>)" is how we find the thread again after a restart.
         return f"Spam - {author.display_name} ({author.id})"[:100]
 
-    def _find_user_thread(self, author) -> Optional[discord.Thread]:
-        """Return the existing moderation thread for ``author``, if any."""
+    async def _find_user_thread(self, author) -> Optional[discord.Thread]:
+        """Return the existing moderation thread for ``author``, if any:
+        from memory, else among the channel's active threads, else among its
+        archived ones (resolved reports archive their thread)."""
         thread = self._user_threads.get(author.id)
         if thread is not None:
             return thread
         suffix = f"({author.id})"
         for thread in self.main_mod_channel.threads:
+            if thread.name.endswith(suffix):
+                self._user_threads[author.id] = thread
+                return thread
+        async for thread in self.main_mod_channel.archived_threads(limit=100):
             if thread.name.endswith(suffix):
                 self._user_threads[author.id] = thread
                 return thread
