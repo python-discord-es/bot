@@ -73,6 +73,16 @@ class Config(metaclass=Singleton):
             "terms_url", "https://raw.githubusercontent.com/python-discord-es/bot/main/TERMS.md"
         )
 
+        # "Tip de la semana" (comandos/tips.py). The whole section is optional:
+        # without forum_channel_id the feature stays off.
+        tips = config.get("tips", {})
+        self.TIPS_FORUM_ID = tips.get("forum_channel_id")
+        self.TIPS_ANNOUNCE_ID = tips.get("announcement_channel_id")
+        self.TIPS_PING_ROLE = tips.get("ping_role")
+        self.TIPS_WEEKDAY = int(tips.get("weekday", 0))  # 0 = Monday ... 6 = Sunday
+        self.TIPS_HOUR = int(tips.get("hour", 10))  # server local time
+        self.TIPS_FILE = tips.get("file", "resources/tips.toml")
+
         self.setup_log_files()
 
     def setup_log_files(self):
@@ -81,6 +91,9 @@ class Config(metaclass=Singleton):
         self.log_spam_file = Path("logs/spam_log.csv")
         self.log_image_spam_file = Path("logs/image_spam_log.csv")
         self.log_main_file = Path("logs/main_log.csv")
+        # Which tip was published/skipped and when ("Tip de la semana").
+        # Holds no personal data, so it is outside the retention policy.
+        self.log_tips_file = Path("logs/tips_log.csv")
 
         # create an '_accepted' file based on the moderation log file
         LOG_MOD_ACCEPTED_FILE = f"logs/{self.log_mod_file.stem}_accepted{self.log_mod_file.suffix}"
@@ -122,6 +135,7 @@ class Config(metaclass=Singleton):
             self.log_main_file,
             "date;command;message_id;channel;author_id;author;message\n",
         )
+        self.check_create_file(self.log_tips_file, "date;tip_id;thread_id\n")
         self.check_create_file(
             self.log_gdpr_file,
             "date;user_id;requested_by;requested_by_id;total_removed\n",

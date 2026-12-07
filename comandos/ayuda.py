@@ -63,6 +63,14 @@ class Ayuda(commands.Cog):
             inline=False,
         )
         embed.add_field(
+            name="`%tip`",
+            value=(
+                "Muestra el próximo tip de la semana. `%tip publicar` lo publica ahora, "
+                "`%tip saltar` lo omite, `%tip aviso` publica el botón para recibir los avisos"
+            ),
+            inline=False,
+        )
+        embed.add_field(
             name="`%terminos`",
             value="Muestra el enlace a los Términos de Uso y Política de Datos del bot",
             inline=False,

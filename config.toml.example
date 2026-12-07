@@ -35,3 +35,13 @@ terms_url="https://raw.githubusercontent.com/python-discord-es/bot/main/TERMS.md
     main=
     moderation=
     submission=
+
+# Optional: "Tip de la semana" (see the README). Leave the section out to
+# keep the feature off.
+# [tips]
+# forum_channel_id=         # forum channel where each tip becomes a post
+# announcement_channel_id=  # optional: channel that gets a weekly link to the post
+# ping_role="..."           # optional: role pinged in that announcement
+# weekday=0                 # 0 = Monday ... 6 = Sunday
+# hour=10                   # hour of the day (server local time)
+# file="resources/tips.toml"

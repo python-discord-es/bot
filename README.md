@@ -16,6 +16,7 @@ Actualmente el bot utilizado en el servidor tiene estas funcionalidades:
  * Moderación de canales de anuncios (eventos y ofertas)
  * Moderación automática (spam, flood, menciones, imágenes)
  * Herramientas para el equipo de moderación
+ * Tip de la semana
  * Privacidad y datos (RGPD)
 
 El comando `%ayuda` mostrará los comandos disponibles para moderación,
@@ -95,6 +96,110 @@ Solo para el rol de coordinación:
  * `%limpia N`: borra N mensajes.
  * Los errores inesperados del bot se publican en el canal de moderación
    (el detalle completo queda en `bot.log`).
+
+## Tip de la semana
+
+Cada semana el bot publica un tip de Python como **un post en un canal de
+foro**, para que la conversación quede dentro de cada tip. Opcionalmente
+avisa con un enlace al post en otro canal.
+
+**¿Por qué una vez por semana y en un foro?**
+
+ * 52 tips son un año de contenido; uno diario sería insostenible.
+ * En un foro cada tip es un post con su propia discusión, que no se pierde
+   al subir los mensajes, y el archivo se puede buscar y filtrar por
+   etiquetas (`básico`, `stdlib`, `sintaxis`, `rendimiento`...).
+ * Los foros se ven menos que un canal normal, por eso existe el aviso
+   semanal en otro canal.
+
+**Configuración** (todo opcional; sin `forum_channel_id` la función queda
+apagada). En `config.toml`:
+
+```toml
+[tips]
+forum_channel_id=123          # canal de foro donde se publican
+announcement_channel_id=456   # opcional: canal que recibe el aviso semanal
+ping_role="Tips"              # opcional: rol mencionado en el aviso (solo ese rol)
+weekday=0                     # 0 = lunes ... 6 = domingo
+hour=10                       # hora del día (hora local del servidor)
+file="resources/tips.toml"
+```
+
+Recomendaciones para el foro: que solo el bot y moderación puedan **crear
+posts** (todos pueden responder), y crear etiquetas con los mismos nombres
+que las de los tips. El bot **no crea etiquetas**: aplica solo las que
+existan, y si el foro exige una etiqueta y ninguna coincide, usa la primera.
+Un rol opcional (`ping_role`) permite que las personas se *suscriban* al
+aviso en vez de mencionar a todo el servidor: cada aviso lleva un botón
+**"Avisarme de los tips"** que da (o quita, al pulsarlo de nuevo) ese rol, con
+una respuesta visible solo para quien pulsa. El rol es la lista de
+suscriptores, así que el bot no guarda nada. Con `/tip aviso` un moderador
+puede publicar un mensaje fijo con ese mismo botón (por ejemplo en el canal
+de reglas o de bienvenida).
+
+**Puesta en marcha**
+
+ 1. Crea el **canal de foro** y copia su ID. Activa el modo desarrollador de
+    Discord para poder copiar IDs.
+ 2. En el foro, crea las **etiquetas**: `básico`, `stdlib`, `sintaxis`,
+    `rendimiento`, `herramientas`, `buenas-prácticas` (los mismos nombres que
+    usan los tips; las mayúsculas no importan).
+ 3. En los permisos del foro, deja que solo el bot y moderación puedan
+    **crear posts**; el resto del servidor puede ver y responder.
+ 4. Al bot dale en ese foro: *Ver canal, Crear publicaciones, Enviar
+    mensajes en publicaciones* y *Insertar enlaces*.
+ 5. Opcional, para el aviso semanal: elige o crea un canal de anuncios
+    (copia su ID; el bot necesita *Enviar mensajes* e *Insertar enlaces*) y
+    crea un rol, por ejemplo `Tips`. Ese rol debe ser **mencionable por el
+    bot** (o el bot tener *Mencionar a todos los roles*), y el rol del bot
+    debe estar **por encima** del rol `Tips` en la lista de roles, además de
+    tener el permiso *Gestionar roles*. Si no, el botón no podrá asignarlo.
+ 6. Añade la sección `[tips]` a `config.toml` (ver arriba) y reinicia el bot.
+ 7. Prueba: `/tip siguiente` (vista previa), `/tip publicar` (publica el primer tip y
+    el aviso) y pulsa el botón dos veces. Si todo se ve bien, el bot seguirá
+    solo cada semana. Con `/tip aviso` puedes poner el botón en otro canal.
+
+**Cómo funciona**
+
+ * Los tips están en [`resources/tips.toml`](resources/tips.toml). El bot
+   publica el primero que aún no se ha usado; al agotarlos vuelve a empezar
+   por el más antiguo. Recuerda lo publicado por `id` en `logs/tips_log.csv`
+   (no contiene datos personales), así que se puede reordenar el archivo o
+   añadir tips sin repetir ni saltarse ninguno.
+ * Se revisa cada hora: desde el día y hora configurados, si esa semana aún
+   no se publicó un tip, se publica. Si el bot estuvo caído en ese momento,
+   lo publica al volver.
+ * Comandos para moderación, disponibles como `/tip ...` (comandos de
+   barra) y como `%tip ...`:
+   * `/tip siguiente` (o `%tip`): muestra el próximo tip (sin publicarlo).
+   * `/tip publicar`: lo publica ahora (cuenta como el de la semana).
+   * `/tip saltar`: lo omite, por ejemplo si ya no aplica.
+   * `/tip aviso`: publica el mensaje fijo con el botón de avisos.
+
+   Los comandos de barra los ve cualquiera en el selector de Discord, pero
+   **solo el rol de moderación puede ejecutarlos** (se comprueba al ejecutar,
+   igual que con `%`); quien no lo tiene recibe un mensaje privado. Las
+   respuestas de `/tip` son visibles solo para quien las ejecuta, salvo el
+   mensaje de `/tip aviso`. El bot registra los comandos de barra del servidor
+   al iniciar (también `/ping`, `/enviar` y `/limpia`).
+ * Si el archivo tiene errores, el bot lo indica en `bot.log` y deja la
+   función apagada en vez de publicar algo a medias (las pruebas también
+   validan el archivo).
+
+**Añadir tips.** Cada tip es una entrada `[[tip]]` con `id` (único y estable),
+`title`, `body` (Markdown de Discord, con un ejemplo corto) y, opcionalmente,
+`tags`, `source`, `url` y `author` (para dar crédito a quien lo aportó). Se
+pueden proponer con un *pull request* o un *issue*. Las pruebas comprueban
+que el archivo sea válido, los `id` no se repitan y los enlaces usen `https`.
+
+**Derechos de autor.** Los tips son textos y ejemplos **originales**, escritos
+para este servidor; las fuentes son enlaces a material de uso abierto (la
+documentación oficial de Python, que usa la licencia de la PSF, y los PEP,
+de dominio público o con licencia abierta) para profundizar. Poner
+"Fuente: ..." no reemplaza el permiso de copiar: no pegues párrafos ni código
+de blogs, cursos o libros. Reescribe la idea con tus palabras y tu ejemplo, y
+enlaza el original en `url`. Si un tip lo aporta alguien, debe estar de
+acuerdo en que se publique.
 
 ## Privacidad y datos
 

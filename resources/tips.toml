@@ -1,0 +1,737 @@
+# Tips de la semana (ver la sección "Tip de la semana" del README).
+#
+# Cada tip es una entrada [[tip]] con:
+#   id      (obligatorio) identificador único y estable, en minúsculas y con
+#           guiones. Es lo que el bot recuerda como "ya publicado": no lo
+#           cambies después de publicar el tip, y puedes reordenar el archivo
+#           libremente.
+#   title   (obligatorio) título del post en el foro (máx. 100 caracteres).
+#   body    (obligatorio) texto en Markdown de Discord (máx. 4000 caracteres).
+#   tags    (opcional) etiquetas; se aplican las que existan en el foro.
+#   source  (opcional) nombre de la fuente, se muestra al pie.
+#   url     (opcional) enlace para saber más (https://...).
+#   author  (opcional) quién aportó el tip, se muestra al pie.
+#
+# POLÍTICA DE DERECHOS DE AUTOR: los textos y ejemplos son originales (escritos
+# para este servidor). Las fuentes son solo enlaces a la documentación oficial
+# y PEPs (de uso abierto) para profundizar. No copies párrafos ni código de
+# blogs, cursos o libros: reescribe la idea con tus propias palabras y
+# ejemplos, y enlaza el original en "url".
+
+[[tip]]
+id = "enumerate-start"
+title = "enumerate() en vez de range(len(...))"
+tags = ["básico", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/functions.html#enumerate"
+body = '''
+Cuando necesitas el **índice y el valor** a la vez, no uses `range(len(...))`:
+
+```python
+frutas = ["manzana", "pera", "uva"]
+for i, fruta in enumerate(frutas, start=1):
+    print(i, fruta)
+# 1 manzana
+# 2 pera
+# 3 uva
+```
+
+`start` indica desde qué número empezar a contar (por defecto es `0`).
+'''
+
+[[tip]]
+id = "zip-strict"
+title = "zip(strict=True) para no perder datos en silencio"
+tags = ["básico", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/functions.html#zip"
+body = '''
+`zip()` se detiene en la secuencia **más corta** y descarta el resto sin avisar:
+
+```python
+nombres = ["Ana", "Luis", "Eva"]
+edades = [30, 25]
+
+list(zip(nombres, edades))
+# [('Ana', 30), ('Luis', 25)]   <- "Eva" desapareció
+```
+
+Desde **Python 3.10** puedes pedir que falle si los largos no coinciden:
+
+```python
+list(zip(nombres, edades, strict=True))
+# ValueError: zip() argument 2 is shorter than argument 1
+```
+'''
+
+[[tip]]
+id = "fstring-igual"
+title = "Depurar con f\"{variable=}\""
+tags = ["sintaxis", "herramientas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/reference/lexical_analysis.html#f-strings"
+body = '''
+Desde **Python 3.8**, agregar `=` dentro de una f-string imprime la expresión **y** su valor. Es perfecto para depurar rápido:
+
+```python
+x = 42
+print(f"{x=}")        # x=42
+print(f"{x * 2 = }")  # x * 2 = 84
+```
+
+Más cómodo que escribir `print("x:", x)` cada vez.
+'''
+
+[[tip]]
+id = "fstring-formatos"
+title = "Formatos dentro de las f-strings"
+tags = ["sintaxis", "básico"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/string.html#format-specification-mini-language"
+body = '''
+Después de `:` en una f-string puedes dar formato sin funciones extra:
+
+```python
+n = 1234567.891
+print(f"{n:,.2f}")       # 1,234,567.89   (miles y 2 decimales)
+print(f"{0.256:.1%}")    # 25.6%          (porcentaje)
+print(f"{7:03d}")        # 007            (relleno con ceros)
+print(f"{'hola':>10}")   #       hola     (alineado a la derecha)
+print(f"{255:#x}")       # 0xff           (hexadecimal)
+```
+'''
+
+[[tip]]
+id = "walrus"
+title = "El operador morsa :="
+tags = ["sintaxis"]
+source = "PEP 572"
+url = "https://peps.python.org/pep-0572/"
+body = '''
+`:=` (Python 3.8+) asigna **y** devuelve el valor dentro de una expresión. Evita calcular dos veces o escribir un bucle `while True`:
+
+```python
+if (n := len(datos)) > 10:
+    print(f"Son demasiados: {n}")
+
+while (linea := archivo.readline()):
+    procesar(linea)
+```
+
+Úsalo cuando haga el código **más claro**; si te cuesta leerlo, mejor una asignación normal.
+'''
+
+[[tip]]
+id = "argumentos-mutables"
+title = "Cuidado con los valores por defecto mutables"
+tags = ["básico", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/tutorial/controlflow.html#default-argument-values"
+body = '''
+El valor por defecto de un argumento se crea **una sola vez**, al definir la función, y se comparte entre llamadas:
+
+```python
+def agregar(x, lista=[]):      # ¡mal!
+    lista.append(x)
+    return lista
+
+agregar(1)  # [1]
+agregar(2)  # [1, 2]   <- ¡la lista anterior sigue ahí!
+```
+
+La forma habitual de evitarlo:
+
+```python
+def agregar(x, lista=None):
+    if lista is None:
+        lista = []
+    lista.append(x)
+    return lista
+```
+'''
+
+[[tip]]
+id = "pathlib"
+title = "pathlib: rutas como objetos"
+tags = ["stdlib", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/pathlib.html"
+body = '''
+`pathlib.Path` reemplaza muchas llamadas a `os.path` y funciona igual en Windows, Linux y macOS:
+
+```python
+from pathlib import Path
+
+ruta = Path("datos") / "usuarios.txt"      # el operador / une rutas
+ruta.parent.mkdir(parents=True, exist_ok=True)
+ruta.write_text("hola", encoding="utf-8")
+print(ruta.read_text(encoding="utf-8"))
+
+for archivo in Path(".").glob("*.py"):
+    print(archivo.name, archivo.suffix)
+```
+
+Indica siempre `encoding="utf-8"` al leer y escribir texto.
+'''
+
+[[tip]]
+id = "counter"
+title = "collections.Counter para contar cosas"
+tags = ["stdlib"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/collections.html#collections.Counter"
+body = '''
+¿Contar cuántas veces aparece cada elemento? No hace falta un diccionario a mano:
+
+```python
+from collections import Counter
+
+c = Counter("abracadabra")
+print(c)                # Counter({'a': 5, 'b': 2, 'r': 2, 'c': 1, 'd': 1})
+print(c.most_common(2)) # [('a', 5), ('b', 2)]
+print(c["z"])           # 0  (no lanza KeyError)
+```
+'''
+
+[[tip]]
+id = "defaultdict"
+title = "defaultdict: agrupar sin comprobar si existe la clave"
+tags = ["stdlib"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/collections.html#collections.defaultdict"
+body = '''
+Con `defaultdict` la clave se crea sola con un valor inicial la primera vez que la usas:
+
+```python
+from collections import defaultdict
+
+por_letra = defaultdict(list)
+for palabra in ["sol", "luna", "sal", "lago"]:
+    por_letra[palabra[0]].append(palabra)
+
+print(dict(por_letra))
+# {'s': ['sol', 'sal'], 'l': ['luna', 'lago']}
+```
+
+Sin él, tendrías que escribir `if letra not in d: d[letra] = []` antes de cada `append`.
+'''
+
+[[tip]]
+id = "contextlib-suppress"
+title = "contextlib.suppress: ignorar una excepción concreta"
+tags = ["stdlib", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/contextlib.html#contextlib.suppress"
+body = '''
+Si quieres ignorar **un error específico** y seguir, `suppress` es más claro que un `try/except/pass`:
+
+```python
+from contextlib import suppress
+from pathlib import Path
+
+with suppress(FileNotFoundError):
+    Path("temporal.txt").unlink()
+```
+
+Ignora solo lo que indicas: otros errores siguen propagándose. Nunca uses un `except:` vacío para esto.
+'''
+
+[[tip]]
+id = "sorted-key"
+title = "sorted() con key y orden estable"
+tags = ["básico", "stdlib"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/howto/sorting.html"
+body = '''
+`key` recibe una función que devuelve por qué valor ordenar. Si devuelves una **tupla**, ordenas por varios criterios; el signo `-` invierte un número:
+
+```python
+personas = [("Ana", 30), ("Luis", 25), ("Eva", 30)]
+
+# Edad descendente y, a igual edad, nombre ascendente
+print(sorted(personas, key=lambda p: (-p[1], p[0])))
+# [('Ana', 30), ('Eva', 30), ('Luis', 25)]
+```
+
+El ordenamiento de Python es **estable**: los elementos iguales conservan su orden original.
+'''
+
+[[tip]]
+id = "any-all"
+title = "any() y all() con expresiones generadoras"
+tags = ["básico", "rendimiento"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/functions.html#any"
+body = '''
+```python
+numeros = [3, 8, 1]
+
+any(n > 5 for n in numeros)   # True  -> ¿alguno cumple?
+all(n > 0 for n in numeros)   # True  -> ¿todos cumplen?
+```
+
+Con una expresión generadora (sin corchetes) se **detienen apenas saben la respuesta**: `any` termina en el primer `True` y `all` en el primer `False`, sin recorrer el resto ni crear una lista.
+'''
+
+[[tip]]
+id = "str-join"
+title = "Une textos con str.join()"
+tags = ["básico", "rendimiento"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/stdtypes.html#str.join"
+body = '''
+Para unir muchos textos, `join` es la forma idiomática (y más rápida que concatenar con `+=` en un bucle, que crea un string nuevo cada vez):
+
+```python
+palabras = ["uno", "dos", "tres"]
+print(", ".join(palabras))   # uno, dos, tres
+```
+
+Ojo: `join` solo acepta strings. Si tienes números, conviértelos:
+
+```python
+", ".join(str(n) for n in [1, 2, 3])   # '1, 2, 3'
+```
+'''
+
+[[tip]]
+id = "for-else"
+title = "El else de los bucles for y while"
+tags = ["sintaxis"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/tutorial/controlflow.html#break-and-continue-statements-and-else-clauses-on-loops"
+body = '''
+Un `else` en un bucle se ejecuta **solo si el bucle terminó sin `break`**. Sirve para el patrón "buscar algo y avisar si no apareció":
+
+```python
+for n in numeros:
+    if n < 0:
+        print("Hay un negativo")
+        break
+else:
+    print("No hay negativos")
+```
+
+Es poco conocido, así que si lo usas deja un comentario para quien lo lea.
+'''
+
+[[tip]]
+id = "desempaquetado"
+title = "Desempaquetado con * y el intercambio de variables"
+tags = ["sintaxis"]
+source = "PEP 3132"
+url = "https://peps.python.org/pep-3132/"
+body = '''
+```python
+primero, *resto = [1, 2, 3, 4]
+# primero = 1, resto = [2, 3, 4]
+
+*inicio, ultimo = [1, 2, 3, 4]
+# inicio = [1, 2, 3], ultimo = 4
+
+a, b = 1, 2
+a, b = b, a        # intercambio sin variable temporal
+```
+
+`*nombre` captura "todo lo demás" como una **lista**.
+'''
+
+[[tip]]
+id = "dataclasses"
+title = "dataclasses: clases de datos sin código repetido"
+tags = ["stdlib", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/dataclasses.html"
+body = '''
+`@dataclass` genera por ti `__init__`, `__repr__` y `__eq__`:
+
+```python
+from dataclasses import dataclass
+
+@dataclass
+class Punto:
+    x: float
+    y: float = 0.0
+
+p = Punto(1.5)
+print(p)               # Punto(x=1.5, y=0.0)
+print(p == Punto(1.5)) # True
+```
+
+Con `@dataclass(frozen=True)` los objetos son inmutables, y con `order=True` se pueden comparar y ordenar.
+'''
+
+[[tip]]
+id = "functools-cache"
+title = "functools.cache: memoización en una línea"
+tags = ["stdlib", "rendimiento"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/functools.html#functools.cache"
+body = '''
+`@cache` (Python 3.9+) guarda los resultados de una función según sus argumentos, para no recalcular:
+
+```python
+from functools import cache
+
+@cache
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+print(fib(80))   # 23416728348467685, al instante
+```
+
+Los argumentos deben ser *hashables*. Si te preocupa la memoria, usa `@lru_cache(maxsize=128)`, que descarta los resultados menos usados.
+'''
+
+[[tip]]
+id = "is-vs-igual"
+title = "== compara valores, is compara identidad"
+tags = ["básico", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/reference/expressions.html#comparisons"
+body = '''
+```python
+a = [1, 2]
+b = [1, 2]
+
+a == b    # True   -> mismo contenido
+a is b    # False  -> son dos objetos distintos
+```
+
+Usa `is` (y `is not`) **solo** para comparar con `None`, `True` o `False`:
+
+```python
+if resultado is None:
+    ...
+```
+
+No lo uses para comparar números o textos: puede parecer que funciona y fallar en otro caso.
+'''
+
+[[tip]]
+id = "main-guard"
+title = 'if __name__ == "__main__"'
+tags = ["básico", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/__main__.html"
+body = '''
+Al **importar** un archivo, Python lo ejecuta entero. Para que cierto código corra solo cuando ejecutas el archivo directamente:
+
+```python
+def main():
+    print("Hola")
+
+if __name__ == "__main__":
+    main()
+```
+
+Así otro módulo puede hacer `import tu_archivo` y reutilizar las funciones sin que se ejecute el programa.
+'''
+
+[[tip]]
+id = "generadores"
+title = "Expresiones generadoras: menos memoria"
+tags = ["rendimiento", "sintaxis"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/reference/expressions.html#generator-expressions"
+body = '''
+Una lista por comprensión crea **todos** los elementos en memoria. Una expresión generadora los produce uno a uno:
+
+```python
+cuadrados_lista = sum([n * n for n in range(10_000_000)])  # crea una lista enorme
+cuadrados_gen   = sum(n * n for n in range(10_000_000))    # no guarda nada
+```
+
+Si solo vas a recorrer el resultado una vez (en `sum`, `max`, `any`, `join`...), usa paréntesis o directamente la expresión.
+'''
+
+[[tip]]
+id = "itertools-pairwise"
+title = "itertools.pairwise y batched"
+tags = ["stdlib"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/itertools.html#itertools.pairwise"
+body = '''
+Dos utilidades para recorrer datos de a grupos:
+
+```python
+from itertools import pairwise, batched
+
+list(pairwise([1, 2, 3, 4]))
+# [(1, 2), (2, 3), (3, 4)]          <- Python 3.10+
+
+list(batched("abcdefg", 3))
+# [('a', 'b', 'c'), ('d', 'e', 'f'), ('g',)]   <- Python 3.12+
+```
+
+`pairwise` es ideal para comparar elementos consecutivos; `batched` para procesar en lotes.
+'''
+
+[[tip]]
+id = "breakpoint"
+title = "breakpoint(): depurar sin print()"
+tags = ["herramientas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/functions.html#breakpoint"
+body = '''
+Escribe `breakpoint()` donde quieras detener el programa y se abrirá el depurador (`pdb`):
+
+```python
+def calcular(a, b):
+    breakpoint()
+    return a / b
+```
+
+Comandos útiles: `n` (siguiente línea), `s` (entrar a la función), `c` (continuar), `p variable` (imprimir) y `q` (salir).
+
+Para desactivar todos los `breakpoint()` sin editar el código: `PYTHONBREAKPOINT=0 python script.py`.
+'''
+
+[[tip]]
+id = "logging-no-print"
+title = "Usa logging en vez de print() para registrar"
+tags = ["stdlib", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/howto/logging.html"
+body = '''
+`logging` te da niveles, fecha y destino configurable (consola, archivo...) sin cambiar el código que registra:
+
+```python
+import logging
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
+
+log.info("Procesando %s", archivo)
+log.warning("Faltan datos")
+log.error("Algo salió mal", exc_info=True)   # incluye el traceback
+```
+
+Pasa los valores como argumentos (`%s`) y no con una f-string: el mensaje solo se construye si el nivel está activo.
+'''
+
+[[tip]]
+id = "secrets"
+title = "random no es para contraseñas: usa secrets"
+tags = ["stdlib", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/secrets.html"
+body = '''
+El módulo `random` es predecible y **no es seguro** para contraseñas, tokens o códigos de recuperación. Para eso existe `secrets`:
+
+```python
+import secrets
+
+secrets.token_urlsafe(16)   # token aleatorio seguro para URLs
+secrets.token_hex(16)       # token en hexadecimal
+secrets.choice("abcdef")    # elección segura
+```
+'''
+
+[[tip]]
+id = "match-case"
+title = "match/case: coincidencia estructural"
+tags = ["sintaxis"]
+source = "PEP 636"
+url = "https://peps.python.org/pep-0636/"
+body = '''
+Python 3.10 añadió `match`, mucho más que un "switch": puede reconocer la **forma** de los datos.
+
+```python
+match comando.split():
+    case ["ir", direccion]:
+        print(f"Voy hacia {direccion}")
+    case ["tomar", *objetos]:
+        print(f"Tomo: {objetos}")
+    case ["salir"]:
+        print("Adiós")
+    case _:
+        print("No entiendo")
+```
+
+El `case _` es el comodín (cuando nada coincide).
+'''
+
+[[tip]]
+id = "venv"
+title = "Un entorno virtual por proyecto"
+tags = ["herramientas", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/venv.html"
+body = '''
+Un entorno virtual aísla las dependencias de cada proyecto para que no se pisen entre sí:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Linux / macOS
+.venv\Scripts\activate           # Windows (cmd/PowerShell)
+
+pip install -r requirements.txt
+deactivate                       # para salir
+```
+
+No subas la carpeta `.venv` a git: agrégala a `.gitignore` y comparte solo `requirements.txt`.
+'''
+
+[[tip]]
+id = "http-server"
+title = "Un servidor web en un comando"
+tags = ["herramientas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/http.server.html"
+body = '''
+Para servir archivos estáticos de la carpeta actual (probar un HTML, compartir un archivo en tu red):
+
+```bash
+python -m http.server 8000 --bind 127.0.0.1
+```
+
+Abre `http://127.0.0.1:8000`. El `--bind 127.0.0.1` limita el acceso a tu propio equipo; sin él, quien esté en tu red podría ver los archivos de esa carpeta. Está pensado para pruebas, **no** para producción.
+'''
+
+[[tip]]
+id = "json-tool"
+title = "Formatea JSON desde la terminal"
+tags = ["herramientas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/json.html"
+body = '''
+Sin instalar nada, puedes ver un JSON ordenado y legible:
+
+```bash
+echo '{"nombre": "Ana", "edades": [1, 2]}' | python -m json.tool
+```
+
+```json
+{
+    "nombre": "Ana",
+    "edades": [
+        1,
+        2
+    ]
+}
+```
+
+También acepta un archivo: `python -m json.tool entrada.json`.
+'''
+
+[[tip]]
+id = "type-hints"
+title = "Anotaciones de tipo: documentación que se puede verificar"
+tags = ["sintaxis", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/typing.html"
+body = '''
+Las anotaciones **no** se validan al ejecutar, pero documentan tu intención y herramientas como `mypy`, `pyright` o tu editor las usan para detectar errores antes de correr el código:
+
+```python
+def saludar(nombre: str, veces: int = 1) -> str:
+    return ("Hola " + nombre + ". ") * veces
+
+def buscar(ids: list[int]) -> str | None:   # list[int]: 3.9+, X | None: 3.10+
+    ...
+```
+'''
+
+[[tip]]
+id = "zoneinfo"
+title = "Fechas con zona horaria: zoneinfo"
+tags = ["stdlib"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/zoneinfo.html"
+body = '''
+Un `datetime` "ingenuo" (sin zona horaria) es una fuente clásica de errores. Desde Python 3.9 la biblioteca estándar trae la base de datos de zonas horarias:
+
+```python
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+ahora = datetime.now(ZoneInfo("America/Santiago"))
+en_madrid = ahora.astimezone(ZoneInfo("Europe/Madrid"))
+```
+
+En Windows puede hacer falta instalar el paquete `tzdata` (`pip install tzdata`).
+'''
+
+[[tip]]
+id = "help-dir"
+title = "help() y dir(): la documentación está en el intérprete"
+tags = ["herramientas", "básico"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/functions.html#help"
+body = '''
+Dentro del intérprete (o de un script) puedes consultar casi todo:
+
+```python
+>>> help(str.split)       # documentación de un método
+>>> dir("hola")           # atributos y métodos disponibles
+>>> type(3.5)             # <class 'float'>
+```
+
+En `help()` sal con `q`. También funciona desde la terminal: `python -m pydoc str`.
+'''
+
+[[tip]]
+id = "removeprefix"
+title = "removeprefix() y removesuffix() (y por qué no lstrip)"
+tags = ["básico", "buenas-prácticas"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/stdtypes.html#str.removeprefix"
+body = '''
+Desde **Python 3.9**, para quitar un prefijo o sufijo exacto:
+
+```python
+"test_suma".removeprefix("test_")    # 'suma'
+"foto.png".removesuffix(".png")      # 'foto'
+```
+
+`lstrip` y `rstrip` **no** hacen esto: reciben un *conjunto de caracteres*, no un prefijo:
+
+```python
+"test_set".lstrip("test_")   # '' ... quitó todas las letras t, e, s y _ del inicio
+```
+'''
+
+[[tip]]
+id = "dict-union"
+title = "Combinar diccionarios con | (Python 3.9+)"
+tags = ["sintaxis", "básico"]
+source = "PEP 584"
+url = "https://peps.python.org/pep-0584/"
+body = '''
+```python
+base = {"color": "rojo", "tamaño": "M"}
+cambios = {"tamaño": "L", "stock": 5}
+
+base | cambios
+# {'color': 'rojo', 'tamaño': 'L', 'stock': 5}   <- gana el de la derecha
+
+base |= cambios     # actualiza "base" en el sitio
+```
+
+En versiones anteriores, el equivalente es `{**base, **cambios}`.
+'''
+
+[[tip]]
+id = "timeit"
+title = "Mide antes de optimizar: timeit"
+tags = ["herramientas", "rendimiento"]
+source = "Documentación oficial de Python"
+url = "https://docs.python.org/3/library/timeit.html"
+body = '''
+No adivines qué versión es más rápida, mídela:
+
+```bash
+python -m timeit "'-'.join(str(n) for n in range(100))"
+python -m timeit "'-'.join([str(n) for n in range(100)])"
+```
+
+Desde Python también:
+
+```python
+import timeit
+timeit.timeit("sum(range(1000))", number=10_000)
+```
+
+`timeit` repite la prueba muchas veces para reducir el ruido. Optimiza solo lo que realmente sea lento.
+'''

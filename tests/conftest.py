@@ -73,3 +73,41 @@ def alertas_cog(isolated_logs, mod_channel, monkeypatch, config):
 
     monkeypatch.setattr(config, "MOD_MAIN", mod_channel.id)
     return Alertas(make_bot(channels={mod_channel.id: mod_channel}))
+
+
+@pytest.fixture
+def tips_cog(isolated_logs, monkeypatch, config):
+    """A Tips cog with three small tips, a forum channel to post into and an
+    announcement channel, wired the way cog_load()/on_ready would."""
+    import discord
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from comandos.tips import Tips, Tip
+
+    forum = MagicMock(spec=discord.ForumChannel)
+    forum.id = 8001
+    forum.available_tags = [SimpleNamespace(name="Básico"), SimpleNamespace(name="Stdlib")]
+    forum.flags = MagicMock(require_tag=False)
+    thread = MagicMock(spec=discord.Thread)
+    thread.id = 9001
+    thread.mention = "<#9001>"
+    forum.create_thread = AsyncMock(return_value=MagicMock(thread=thread))
+
+    announce = make_text_channel(id=8002, name="general")
+    announce.guild = MagicMock(roles=[make_role(name="Tips", id=77)])
+
+    monkeypatch.setattr(config, "TIPS_FORUM_ID", forum.id)
+    monkeypatch.setattr(config, "TIPS_ANNOUNCE_ID", announce.id)
+    monkeypatch.setattr(config, "TIPS_PING_ROLE", "Tips")
+    monkeypatch.setattr(config, "TIPS_WEEKDAY", 0)
+    monkeypatch.setattr(config, "TIPS_HOUR", 10)
+
+    cog = Tips(make_bot(channels={forum.id: forum, announce.id: announce}))
+    cog.tips = [
+        Tip(id="a", title="Tip A", body="cuerpo A", tags=("básico", "inexistente")),
+        Tip(id="b", title="Tip B", body="cuerpo B", source="Docs", url="https://x.example"),
+        Tip(id="c", title="Tip C", body="cuerpo C", author="Ana"),
+    ]
+    cog.forum, cog.announce, cog.thread = forum, announce, thread
+    return cog

@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 from discord.ext import commands
 
 from comandos.alertas import REPEAT_WINDOW
-from tests.factories import make_ctx
+from tests.factories import make_ctx, make_interaction
 
 
 class TestReport:
@@ -58,3 +58,31 @@ class TestCommandErrorListener:
         await alertas_cog.on_command_error(ctx, commands.CommandNotFound("nope"))
 
         mod_channel.send.assert_not_awaited()
+
+
+class TestSlashPermissionErrors:
+    async def test_slash_user_without_the_role_gets_a_private_answer(self, alertas_cog, mod_channel):
+        ctx = make_ctx()
+        ctx.command = "tip"
+        ctx.interaction = make_interaction()
+        ctx.interaction.response.is_done = lambda: False
+
+        await alertas_cog.on_command_error(ctx, commands.MissingRole("Coordinacion"))
+
+        (text,), kwargs = ctx.interaction.response.send_message.call_args
+        assert kwargs["ephemeral"] is True and "rol necesario" in text
+        mod_channel.send.assert_not_awaited()  # a user mistake, not a bot error
+
+    async def test_no_second_response_if_already_answered(self, alertas_cog):
+        ctx = make_ctx()
+        ctx.interaction = make_interaction()
+        ctx.interaction.response.is_done = lambda: True
+
+        await alertas_cog.on_command_error(ctx, commands.MissingRole("Coordinacion"))
+
+        ctx.interaction.response.send_message.assert_not_awaited()
+
+    async def test_prefix_command_has_no_interaction_to_answer(self, alertas_cog):
+        ctx = make_ctx()  # "%tip" typed in chat: no .interaction
+
+        await alertas_cog.on_command_error(ctx, commands.MissingRole("Coordinacion"))  # must not raise

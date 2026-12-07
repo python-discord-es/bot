@@ -57,6 +57,19 @@ class Alertas(commands.Cog):
 
     @commands.Cog.listener()
     async def on_command_error(self, ctx, error):
+        # A slash command that fails its role check would otherwise just show
+        # "the application did not respond": answer privately instead.
+        interaction = getattr(ctx, "interaction", None)
+        if (
+            isinstance(error, (commands.MissingRole, commands.MissingAnyRole))
+            and interaction is not None
+            and not interaction.response.is_done()
+        ):
+            await interaction.response.send_message(
+                "No tienes el rol necesario para usar este comando.", ephemeral=True
+            )
+            return
+
         # Only genuine failures inside a command. Missing role, bad
         # arguments, unknown commands etc. are the user's doing, not ours.
         if isinstance(error, commands.CommandInvokeError):

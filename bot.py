@@ -20,11 +20,12 @@ from comandos.enviar import Enviar
 from comandos.retencion import Retencion
 from comandos.exportar import Exportar
 from comandos.alertas import Alertas
+from comandos.tips import Tips, SubscribeButton
 
 # Every cog to register on startup. Add a class here (and to the imports
 # above) to wire up a new command/listener group - nothing else needs to
 # change.
-COGS = (Ping, Ayuda, Limpia, Archivar, Moderacion, FloodSpam, Enviar, Retencion, Exportar, Alertas)
+COGS = (Ping, Ayuda, Limpia, Archivar, Moderacion, FloodSpam, Enviar, Retencion, Exportar, Alertas, Tips)
 
 # Global instance of the server
 guild = None
@@ -72,8 +73,15 @@ async def on_message(message: discord.Message):
 
 @bot.event
 async def on_ready():
-    logger.info("Syncing tree...")
-    # await bot.tree.sync()
+    # Publish the slash versions of the hybrid commands (/tip, /ping, /enviar,
+    # /limpia) to the server. Guild sync is instant, unlike global sync, and
+    # on_ready can fire more than once, hence the flag.
+    if not getattr(bot, "_tree_synced", False):
+        logger.info("Syncing tree...")
+        guild = discord.Object(id=config.GUILD)
+        bot.tree.copy_global_to(guild=guild)
+        await bot.tree.sync(guild=guild)
+        bot._tree_synced = True
 
 
 @bot.event
@@ -116,7 +124,7 @@ async def main():
     # clicks on messages sent before this process started to keep working
     # (see comandos/moderacion.py's ApproveButton docstring for why
     # timeout=None alone doesn't already do this).
-    bot.add_dynamic_items(ApproveButton, RejectButton, BanButton, UnmuteButton)
+    bot.add_dynamic_items(ApproveButton, RejectButton, BanButton, UnmuteButton, SubscribeButton)
 
     for cog_cls in COGS:
         await bot.add_cog(cog_cls(bot))
