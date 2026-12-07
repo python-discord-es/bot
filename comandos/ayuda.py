@@ -73,7 +73,7 @@ class Ayuda(commands.Cog):
         embed.add_field(
             name="`/inactividad`",
             value=(
-                "Canales inactivos: `avisar #canal` envía el aviso ahora, `revisar` muestra "
+                "Canales inactivos: `avisar #canal` envía el aviso ahora, `avisar_todos` avisa a todos los que cumplen, `revisar` muestra "
                 "qué haría la próxima revisión, `conservar #canal` lo quita de los candidatos"
             ),
             inline=False,

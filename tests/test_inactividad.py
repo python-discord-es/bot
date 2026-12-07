@@ -653,8 +653,71 @@ class TestConservarYRevisar:
         assert set(world.cog.load_candidates()) == {candidate.id}
 
 
+class TestAvisarTodos:
+    async def test_sends_the_warning_to_every_qualifying_channel(self, world, config, monkeypatch):
+        monkeypatch.setattr(config, "INACT_DRY_RUN", True)  # still acts: a moderator asked
+        old_a = old_channel(world, id=101, days=100)
+        old_b = old_channel(world, id=102, days=300)
+        recent = old_channel(world, id=103, days=10)
+        news = old_channel(world, id=104, days=300, news=True)
+        already = old_channel(world, id=105, days=100)
+        warned(world, already, days_ago=3)
+        ctx = _ctx(world)
+
+        await world.cog.avisar_todos.callback(world.cog, ctx)
+
+        old_a.send.assert_awaited_once()
+        old_b.send.assert_awaited_once()
+        for untouched in (recent, news, already):
+            untouched.send.assert_not_awaited()
+        assert set(world.cog.load_candidates()) == {101, 102, 105}
+
+    async def test_reports_to_moderation_and_privately_to_the_caller(self, world):
+        channel = old_channel(world, days=100)
+        ctx = _ctx(world)
+
+        await world.cog.avisar_todos.callback(world.cog, ctx)
+
+        _, kwargs = world.mod.send.call_args
+        assert channel.mention in kwargs["embed"].fields[0].value
+        assert ctx.author.mention in kwargs["embed"].description
+        _, reply = ctx.send.call_args
+        assert reply["ephemeral"] is True and "Avisos enviados" in reply["embed"].title
+
+    async def test_revisar_still_only_previews(self, world):
+        channel = old_channel(world, days=100)
+        ctx = _ctx(world)
+
+        await world.cog.revisar.callback(world.cog, ctx)
+
+        channel.send.assert_not_awaited()
+        assert world.cog.load_candidates() == {}
+        assert "avisar_todos" in ctx.send.call_args.kwargs["embed"].footer.text
+
+    async def test_a_failing_channel_is_reported_and_the_rest_still_get_warned(self, world):
+        broken = old_channel(world, id=101, days=100)
+        broken.send.side_effect = discord.Forbidden(MagicMock(status=403, reason="x"), "Missing Access")
+        fine = old_channel(world, id=102, days=100)
+        ctx = _ctx(world)
+
+        await world.cog.avisar_todos.callback(world.cog, ctx)
+
+        assert set(world.cog.load_candidates()) == {102}
+        embed = ctx.send.call_args.kwargs["embed"]
+        assert "Con error" in [f.name for f in embed.fields]
+
+    async def test_nothing_to_warn(self, world):
+        old_channel(world, days=10)
+        ctx = _ctx(world)
+
+        await world.cog.avisar_todos.callback(world.cog, ctx)
+
+        assert ctx.send.call_args.kwargs["embed"].fields[0].value == "Ninguno"
+        world.mod.send.assert_not_awaited()
+
+
 class TestPermissions:
-    @pytest.mark.parametrize("name", ["inactividad", "avisar", "revisar", "conservar"])
+    @pytest.mark.parametrize("name", ["inactividad", "avisar", "avisar_todos", "revisar", "conservar"])
     async def test_every_command_requires_the_moderation_role(self, world, config, name):
         command = world.cog.inactividad if name == "inactividad" else world.cog.inactividad.get_command(name)
         guild = SimpleNamespace(id=1)
@@ -669,8 +732,8 @@ class TestPermissions:
                 await discord.utils.maybe_coroutine(check, outsider)
             assert await discord.utils.maybe_coroutine(check, moderator) is True
 
-    def test_it_is_a_hybrid_group_with_the_three_subcommands(self, world):
+    def test_it_is_a_hybrid_group_with_its_subcommands(self, world):
         group = world.cog.inactividad
 
         assert isinstance(group, commands.HybridGroup)
-        assert {c.name for c in group.commands} == {"avisar", "revisar", "conservar"}
+        assert {c.name for c in group.commands} == {"avisar", "avisar_todos", "revisar", "conservar"}

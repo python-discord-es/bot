@@ -156,6 +156,9 @@ cuando te convenza, ponlo en `false`.
    canal cumple las condiciones (en una categoría monitoreada, no excluido y
    sin actividad en `inactive_days` días); si no, no hace nada y lo informa
    en el canal de moderación. Actúa de verdad aunque `dry_run` esté activo.
+ * `/inactividad avisar_todos`: envía ahora el aviso a **todos** los canales
+   que cumplan las condiciones (los mismos criterios de la revisión semanal),
+   aunque `dry_run` esté activo, e informa en el canal de moderación.
  * `/inactividad revisar`: muestra, solo para ti, los candidatos y qué
    pasaría hoy, sin cambiar nada.
  * `/inactividad conservar #canal`: quita un canal de los candidatos y

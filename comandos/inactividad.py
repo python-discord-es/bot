@@ -432,12 +432,12 @@ class Inactividad(commands.Cog):
         name="inactividad",
         invoke_without_command=True,
         description="Canales inactivos",
-        help="Gestiona el aviso y archivado de canales inactivos (avisar, revisar, conservar)",
+        help="Gestiona el aviso y archivado de canales inactivos (avisar, avisar_todos, revisar, conservar)",
     )
     @commands.has_role(config.MOD_ROLE)
     async def inactividad(self, ctx):
         await ctx.send(
-            "Subcomandos: `avisar #canal`, `revisar`, `conservar #canal`.", ephemeral=True
+            "Subcomandos: `avisar #canal`, `avisar_todos`, `revisar`, `conservar #canal`.", ephemeral=True
         )
 
     async def _report_to_mod(self, ctx, text: str) -> None:
@@ -485,6 +485,18 @@ class Inactividad(commands.Cog):
         )
         await ctx.send(f"Aviso enviado a {channel.mention}.", ephemeral=True)
 
+    async def _to_warn(self, guild, candidates: dict, now: datetime) -> list:
+        """[(channel, last activity)] for eligible, not-yet-warned channels
+        that have been inactive long enough."""
+        out = []
+        for channel in self.eligible_channels(guild):
+            if channel.id in candidates:
+                continue
+            last = await self.last_activity(channel)
+            if now - last >= timedelta(days=config.INACT_DAYS):
+                out.append((channel, last))
+        return out
+
     @inactividad.command(name="revisar", description="Muestra qué haría la próxima revisión (sin cambiar nada)")
     @commands.has_role(config.MOD_ROLE)
     async def revisar(self, ctx):
@@ -495,7 +507,7 @@ class Inactividad(commands.Cog):
         guild, now = self.guild, now_utc()
         async with self._lock:
             candidates = self.load_candidates()
-            lines_candidates, lines_new = [], []
+            lines_candidates = []
             for cand in candidates.values():
                 channel = guild.get_channel(cand.channel_id)
                 if channel is None:
@@ -507,17 +519,60 @@ class Inactividad(commands.Cog):
                     f"{channel.mention} · {max(left, 0)} días restantes · {n} mensajes válidos "
                     f"de {a} personas ({state} hoy)"
                 )
-            for channel in self.eligible_channels(guild):
-                if channel.id in candidates:
-                    continue
-                last = await self.last_activity(channel)
-                if now - last >= timedelta(days=config.INACT_DAYS):
-                    lines_new.append(f"{channel.mention} · sin actividad desde {last:%Y-%m-%d}")
+            to_warn = await self._to_warn(guild, candidates, now)
 
         embed = discord.Embed(title="\N{CARD FILE BOX} Revisión de inactividad", colour=colors.BRAND)
         embed.add_field(name="Candidatos (ya avisados)", value="\n".join(lines_candidates)[:1024] or "Ninguno", inline=False)
-        embed.add_field(name="Se avisaría en la próxima revisión", value="\n".join(lines_new)[:1024] or "Ninguno", inline=False)
-        embed.set_footer(text="Simulación" + (" (dry_run activo)" if config.INACT_DRY_RUN else ""))
+        embed.add_field(
+            name="Se avisaría en la próxima revisión",
+            value="\n".join(f"{c.mention} · sin actividad desde {l:%Y-%m-%d}" for c, l in to_warn)[:1024] or "Ninguno",
+            inline=False,
+        )
+        embed.set_footer(
+            text="Simulación" + (" (dry_run activo)" if config.INACT_DRY_RUN else "")
+            + " · /inactividad avisar_todos los avisa ya"
+        )
+        await ctx.send(embed=embed, ephemeral=True)
+
+    @inactividad.command(
+        name="avisar_todos",
+        description="Envía ahora el aviso a todos los canales que cumplen las condiciones",
+    )
+    @commands.has_role(config.MOD_ROLE)
+    async def avisar_todos(self, ctx):
+        """Same rules as the weekly run (only channels that qualify), but for
+        real even in dry_run: a moderator asked for it."""
+        if not self.enabled:
+            await ctx.send("La función de inactividad no está configurada.", ephemeral=True)
+            return
+        await ctx.defer(ephemeral=True)
+        guild, now = self.guild, now_utc()
+        report = Report()
+        async with self._lock:
+            candidates = self.load_candidates()
+            for channel, last in await self._to_warn(guild, candidates, now):
+                try:
+                    await self.warn_channel(channel, last, now, candidates)
+                    report.warned.append(channel)
+                except discord.HTTPException as e:
+                    logger.exception("Inactividad: fallo al avisar a %s", channel.id)
+                    report.errors.append(f"{channel.mention}: {e}")
+
+        if not report.is_empty():
+            await self._send_report(
+                report, extra=f"{ctx.author.mention} envió los avisos con `/inactividad avisar_todos`."
+            )
+        embed = discord.Embed(title="\N{CARD FILE BOX} Avisos enviados", colour=colors.BRAND)
+        embed.add_field(
+            name="Avisados",
+            value="\n".join(c.mention for c in report.warned)[:1024] or "Ninguno",
+            inline=False,
+        )
+        if report.errors:
+            embed.add_field(name="Con error", value="\n".join(report.errors)[:1024], inline=False)
+        embed.set_footer(
+            text=f"Se archivarán en {config.INACT_GRACE_DAYS} días si no hay conversación real."
+        )
         await ctx.send(embed=embed, ephemeral=True)
 
     @inactividad.command(name="conservar", description="Quita un canal de la lista de candidatos")
