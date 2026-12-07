@@ -101,7 +101,9 @@ Solo para el rol de coordinación:
 
 Cada semana el bot publica un tip de Python como **un post en un canal de
 foro**, para que la conversación quede dentro de cada tip. Opcionalmente
-avisa con un enlace al post en otro canal.
+avisa en otro canal con un mensaje que menciona al rol de avisos (fuera del
+embed, para que notifique) y un embed con el título, el primer párrafo del
+tip, sus temas, el enlace al post y el botón para suscribirse.
 
 **¿Por qué una vez por semana y en un foro?**
 

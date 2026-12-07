@@ -4,7 +4,17 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from comandos.tips import SKIPPED, SubscribeButton, SubscribeView, Tip, load_tips, tip_embed, week_start
+from comandos.tips import (
+    SKIPPED,
+    SubscribeButton,
+    SubscribeView,
+    Tip,
+    announcement_embed,
+    load_tips,
+    tip_embed,
+    tip_preview,
+    week_start,
+)
 from tests.factories import make_ctx, make_interaction, make_member, make_role
 
 # A Monday (2026-06-01) at 12:00, i.e. past the default Monday 10:00 slot.
@@ -81,6 +91,41 @@ class TestEmbed:
         embed = tip_embed(Tip(id="a", title="T", body="b"))
 
         assert not embed.fields and not embed.footer.text
+
+
+class TestAnnouncementEmbed:
+    THREAD = type("T", (), {"mention": "<#9001>"})()
+
+    def test_preview_is_the_opening_paragraph_before_any_code(self):
+        body = "Primer párrafo.\n\nSegundo.\n\n```python\nx = 1\n```"
+
+        assert tip_preview(body) == "Primer párrafo."
+
+    def test_preview_is_empty_when_the_tip_starts_with_code(self):
+        assert tip_preview("```python\nx = 1\n```\ntexto") == ""
+
+    def test_long_preview_is_cut_with_an_ellipsis(self):
+        preview = tip_preview("a" * 500)
+
+        assert len(preview) == 281 and preview.endswith("\N{HORIZONTAL ELLIPSIS}")
+
+    def test_embed_shows_topics_link_and_source(self):
+        tip = Tip(id="a", title="T", body="Hola.\n\n```x```", tags=("básico", "stdlib"), source="Docs")
+
+        embed = announcement_embed(tip, self.THREAD)
+
+        assert embed.description == "Hola."
+        fields = {f.name: f.value for f in embed.fields}
+        assert fields["Temas"] == "`básico` `stdlib`"
+        assert "<#9001>" in fields["Léelo y comenta"]
+        assert embed.footer.text == "Fuente: Docs"
+
+    def test_embed_omits_empty_parts(self):
+        embed = announcement_embed(Tip(id="a", title="T", body="```x```"), self.THREAD)
+
+        assert embed.description is None
+        assert [f.name for f in embed.fields] == ["Léelo y comenta"]
+        assert not embed.footer.text
 
 
 class TestSelection:
@@ -164,14 +209,26 @@ class TestPosting:
 
         assert [tip_id for _, tip_id, _ in tips_cog.history()] == ["a", "b"]
 
-    async def test_announcement_links_the_post_and_pings_only_the_role(self, tips_cog):
+    async def test_announcement_is_an_embed_with_the_ping_outside_it(self, tips_cog):
         await tips_cog.post_tip(tips_cog.tips[0], MONDAY_NOON)
 
-        (text,), kwargs = tips_cog.announce.send.call_args
-        assert "<#9001>" in text and "Tip A" in text and "@Tips" in text
+        _, kwargs = tips_cog.announce.send.call_args
+        assert kwargs["content"] == "@Tips"  # the role mention, so it notifies
+        embed = kwargs["embed"]
+        assert "Tip A" in embed.title
+        assert "<#9001>" in " ".join(f.value for f in embed.fields)
+        assert "@Tips" not in (embed.description or "")
         mentions = kwargs["allowed_mentions"]
         assert mentions.everyone is False and mentions.users is False
         assert len(mentions.roles) == 1
+
+    async def test_announcement_without_the_role_is_just_the_embed(self, tips_cog, config, monkeypatch):
+        monkeypatch.setattr(config, "TIPS_PING_ROLE", "Rol que no existe")
+
+        await tips_cog.post_tip(tips_cog.tips[0], MONDAY_NOON)
+
+        _, kwargs = tips_cog.announce.send.call_args
+        assert "content" not in kwargs and "view" not in kwargs and kwargs["embed"]
 
     async def test_announcement_carries_the_subscribe_button(self, tips_cog):
         await tips_cog.post_tip(tips_cog.tips[0], MONDAY_NOON)

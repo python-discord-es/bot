@@ -98,6 +98,34 @@ def tip_embed(tip: Tip) -> discord.Embed:
     return embed
 
 
+def tip_preview(body: str, limit: int = 280) -> str:
+    """The tip's opening paragraph, for the announcement: text before the
+    first code block, cut at ``limit`` characters. Empty if the tip starts
+    with code."""
+    paragraph = body.split("```")[0].strip().split("\n\n")[0].strip()
+    if len(paragraph) > limit:
+        paragraph = paragraph[:limit].rstrip() + "\N{HORIZONTAL ELLIPSIS}"
+    return paragraph
+
+
+def announcement_embed(tip: Tip, thread) -> discord.Embed:
+    embed = discord.Embed(
+        title=f"\N{ELECTRIC LIGHT BULB} Tip de la semana: {tip.title}",
+        description=tip_preview(tip.body) or None,
+        colour=colors.BRAND,
+    )
+    if tip.tags:
+        embed.add_field(name="Temas", value=" ".join(f"`{t}`" for t in tip.tags), inline=False)
+    embed.add_field(
+        name="Léelo y comenta",
+        value=f"{thread.mention}\nCada tip tiene su propio hilo en el foro.",
+        inline=False,
+    )
+    if tip.source:
+        embed.set_footer(text=f"Fuente: {tip.source}")
+    return embed
+
+
 def week_start(now: datetime) -> datetime:
     """Monday 00:00 of ``now``'s week."""
     return (now - timedelta(days=now.weekday())).replace(
@@ -299,16 +327,16 @@ class Tips(commands.Cog):
             guild = getattr(channel, "guild", None)
             role = discord.utils.get(getattr(guild, "roles", []), name=config.TIPS_PING_ROLE)
 
-        text = f"\N{ELECTRIC LIGHT BULB} **Tip de la semana:** {tip.title}\n{thread.mention}"
+        # The ping goes in the message text: mentions inside an embed don't notify.
         kwargs = {}
         if role is not None:
-            text = f"{role.mention} {text}"
+            kwargs["content"] = role.mention
             kwargs["view"] = SubscribeView()
         elif config.TIPS_PING_ROLE:
             logger.warning("Tips: role %r not found, announcing without a ping", config.TIPS_PING_ROLE)
         try:
             await channel.send(
-                text,
+                embed=announcement_embed(tip, thread),
                 allowed_mentions=discord.AllowedMentions(
                     everyone=False, users=False, roles=[role] if role else False
                 ),
