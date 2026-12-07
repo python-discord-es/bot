@@ -51,6 +51,8 @@ terms_url="https://raw.githubusercontent.com/python-discord-es/bot/main/TERMS.md
 # [inactivity]
 # categories=["=== 📖 | Salas por tema ==="]  # category names or IDs to monitor
 # archive_category="Canales Archivados"        # name or ID
+# access_roles=["temas"]                       # role(s) needed to see those categories
+#                                              #   (names or IDs); leave out if @everyone can
 # whitelist=[]                                 # channel IDs never touched
 # inactive_days=90                             # no human message for this long -> warning
 # grace_days=30                                # then this long to show real activity

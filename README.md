@@ -123,8 +123,13 @@ decisión.
 
 **Qué canales se tocan.** Solo canales de texto en las categorías de
 `categories` (una lista, se pueden añadir más). Nunca los de la `whitelist`
-(IDs), los canales de tipo *anuncios* ni los de solo lectura para `@everyone`
-(informativos).
+(IDs), los canales de tipo *anuncios* ni los de solo lectura (informativos).
+"Solo lectura" se mide para quien **puede ver** la categoría: si hace falta un
+rol para verla (por ejemplo `temas`), indícalo en `access_roles`; sin él se
+mide para `@everyone`, que en ese caso ni siquiera ve los canales y los
+descartaría todos. Al archivar, el canal se oculta también para ese rol (si no,
+seguiría visible para quien lo tiene). Si el rol indicado no existe, el bot no
+toca ningún canal y lo avisa en moderación.
 
 **Configuración** (opcional; sin la sección la función queda apagada):
 
@@ -132,6 +137,7 @@ decisión.
 [inactivity]
 categories=["=== 📖 | Salas por tema ==="]   # nombres o IDs
 archive_category="Canales Archivados"        # nombre o ID
+access_roles=["temas"]                       # rol(es) necesarios para ver las categorías
 whitelist=[123, 456]                         # canales que nunca se tocan
 dry_run=true                                 # true = solo informa, no cambia nada
 ```

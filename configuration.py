@@ -89,6 +89,10 @@ class Config(metaclass=Singleton):
         self.INACT_CATEGORIES = list(inact.get("categories", []))  # names or ids
         self.INACT_ARCHIVE_CATEGORY = inact.get("archive_category")  # name or id
         self.INACT_WHITELIST = [int(i) for i in inact.get("whitelist", [])]
+        # Role(s) someone needs to see the monitored categories (names or ids).
+        # A single value is accepted too. Empty = @everyone can see them.
+        access = inact.get("access_roles", [])
+        self.INACT_ACCESS_ROLES = list(access) if isinstance(access, (list, tuple)) else [access]
         self.INACT_DAYS = int(inact.get("inactive_days", 90))
         self.INACT_GRACE_DAYS = int(inact.get("grace_days", 30))
         # What counts as real discussion after the warning (see the README).

@@ -28,14 +28,16 @@ def msg(days_ago=0, content=LONG, author_id=1, bot=False, now=NOW):
     )
 
 
-def make_channel(id, name, category, messages=(), threads=(), news=False, can_send=True, created_days_ago=400):
+def make_channel(id, name, category, messages=(), threads=(), news=False, can_send=True, created_days_ago=400, send_by_role=None):
     """A fake text channel whose ``history()`` behaves like Discord's: newest
     first by default, oldest first (and filtered) when ``after`` is given."""
     channel = MagicMock(spec=discord.TextChannel)
     channel.id, channel.name, channel.mention = id, name, f"<#{id}>"
     channel.category = category
     channel.is_news = lambda: news
-    channel.permissions_for = lambda role: SimpleNamespace(send_messages=can_send)
+    channel.permissions_for = lambda role: SimpleNamespace(
+        send_messages=(send_by_role or {}).get(role.id, can_send)
+    )
     channel.created_at = NOW - timedelta(days=created_days_ago)
     channel.messages = list(messages)
     channel.threads = list(threads)
@@ -79,6 +81,7 @@ def world(isolated_logs, config, monkeypatch):
     monkeypatch.setattr(config, "INACT_CATEGORIES", ["=== 📖 | Salas por tema ==="])
     monkeypatch.setattr(config, "INACT_ARCHIVE_CATEGORY", "Canales Archivados")
     monkeypatch.setattr(config, "INACT_WHITELIST", [])
+    monkeypatch.setattr(config, "INACT_ACCESS_ROLES", [])
     monkeypatch.setattr(config, "INACT_DRY_RUN", False)
     for attr, value in {
         "INACT_DAYS": 90, "INACT_GRACE_DAYS": 30, "INACT_MIN_MESSAGES": 5,
@@ -90,8 +93,10 @@ def world(isolated_logs, config, monkeypatch):
     other = SimpleNamespace(id=11, name="Otra categoría", text_channels=[])
     archive = SimpleNamespace(id=12, name="Canales Archivados", text_channels=[])
     default_role = make_role(name="@everyone", id=1)
+    temas = make_role(name="temas", id=55)
     guild = SimpleNamespace(
-        id=1, default_role=default_role, categories=[topics, other, archive], channels={}
+        id=1, default_role=default_role, categories=[topics, other, archive], channels={},
+        roles=[default_role, temas],
     )
     guild.get_channel = lambda cid: guild.channels.get(cid)
 
@@ -107,7 +112,7 @@ def world(isolated_logs, config, monkeypatch):
 
     return SimpleNamespace(
         cog=cog, guild=guild, topics=topics, other=other, archive=archive, mod=mod, add=add,
-        role=default_role,
+        role=default_role, temas=temas,
     )
 
 
@@ -159,6 +164,68 @@ class TestRealContribution:
 # ---------------------------------------------------------------------------
 # Which channels are eligible
 # ---------------------------------------------------------------------------
+class TestAccessRole:
+    """The category is only visible to a role (e.g. "temas"): @everyone can't
+    even see it, so "can @everyone write?" says nothing about the channel."""
+
+    def _channel(self, world, **kw):
+        # @everyone can't write (it can't even see the channel); "temas" can.
+        return old_channel(world, send_by_role={world.role.id: False, world.temas.id: True}, **kw)
+
+    def test_without_the_setting_such_channels_look_read_only(self, world):
+        assert "solo lectura" in world.cog.exclusion_reason(self._channel(world), world.guild)
+
+    @pytest.mark.parametrize("entry", ["temas", "TEMAS", 55])
+    def test_with_the_role_they_are_eligible(self, world, config, monkeypatch, entry):
+        monkeypatch.setattr(config, "INACT_ACCESS_ROLES", [entry])
+
+        assert world.cog.exclusion_reason(self._channel(world), world.guild) is None
+
+    def test_a_channel_read_only_for_the_role_is_still_skipped(self, world, config, monkeypatch):
+        monkeypatch.setattr(config, "INACT_ACCESS_ROLES", ["temas"])
+        channel = old_channel(world, send_by_role={world.role.id: False, world.temas.id: False})
+
+        assert "solo lectura para temas" in world.cog.exclusion_reason(channel, world.guild)
+
+    def test_several_roles_one_that_can_write_is_enough(self, world, config, monkeypatch):
+        extra = make_role(name="otro", id=56)
+        world.guild.roles.append(extra)
+        monkeypatch.setattr(config, "INACT_ACCESS_ROLES", ["temas", "otro"])
+        channel = old_channel(world, send_by_role={world.temas.id: False, extra.id: True})
+
+        assert world.cog.exclusion_reason(channel, world.guild) is None
+
+    async def test_unknown_role_touches_nothing_and_says_so(self, world, config, monkeypatch):
+        monkeypatch.setattr(config, "INACT_ACCESS_ROLES", ["no-existe"])
+        channel = old_channel(world, days=200)
+
+        report = await world.cog.run_weekly_once(NOW)
+
+        channel.send.assert_not_awaited()
+        assert "no-existe" in report.errors[0]
+        _, kwargs = world.mod.send.call_args
+        assert "no-existe" in kwargs["embed"].fields[0].value
+
+    async def test_archiving_also_hides_the_channel_from_the_access_role(self, world, config, monkeypatch):
+        monkeypatch.setattr(config, "INACT_ACCESS_ROLES", ["temas"])
+        channel = self._channel(world, days=130)
+        warned(world, channel, days_ago=30)
+
+        await world.cog.run_weekly_once(NOW)
+
+        hidden = [c.args[0] for c in channel.set_permissions.call_args_list]
+        assert {r.id for r in hidden} == {world.role.id, world.temas.id}
+        assert all(c.kwargs["view_channel"] is False for c in channel.set_permissions.call_args_list)
+
+    async def test_the_whole_cycle_works_with_the_access_role(self, world, config, monkeypatch):
+        monkeypatch.setattr(config, "INACT_ACCESS_ROLES", ["temas"])
+        channel = self._channel(world, days=100)
+
+        await world.cog.run_weekly_once(NOW)
+
+        assert channel.id in world.cog.load_candidates()
+
+
 class TestEligibility:
     def test_normal_channel_in_a_monitored_category(self, world):
         channel = old_channel(world)

@@ -168,6 +168,23 @@ class Inactividad(commands.Cog):
         ids = {e for e in entries if isinstance(e, int)}
         return category.id in ids or category.name.strip().casefold() in names
 
+    @staticmethod
+    def access_roles(guild) -> tuple:
+        """(roles that give access to the monitored categories, entries not
+        found). With none configured, ``@everyone`` is the viewer."""
+        found, missing = [], []
+        for entry in config.INACT_ACCESS_ROLES:
+            role = next(
+                (
+                    r for r in guild.roles
+                    if (isinstance(entry, int) and r.id == entry)
+                    or (isinstance(entry, str) and r.name.strip().casefold() == entry.strip().casefold())
+                ),
+                None,
+            )
+            (found if role else missing).append(role or entry)
+        return (found or [guild.default_role]) if not missing else [], missing
+
     def exclusion_reason(self, channel, guild) -> Optional[str]:
         """Why ``channel`` must never be touched, or None if it's eligible."""
         if not isinstance(channel, discord.TextChannel):
@@ -178,8 +195,14 @@ class Inactividad(commands.Cog):
             return "está en la lista blanca"
         if channel.is_news():
             return "es un canal de anuncios"
-        if channel.permissions_for(guild.default_role).send_messages is False:
-            return "es de solo lectura para @everyone (canal informativo)"
+        viewers, missing = self.access_roles(guild)
+        if missing:
+            # Can't tell who the readers are: don't guess, don't touch anything.
+            return f"no se encontró el rol de acceso {missing[0]!r} de la configuración"
+        # Read-only (informative) for everyone who can see it?
+        if all(channel.permissions_for(role).send_messages is False for role in viewers):
+            names = ", ".join(r.name for r in viewers)
+            return f"es de solo lectura para {names} (canal informativo)"
         return None
 
     def eligible_channels(self, guild) -> list:
@@ -269,9 +292,15 @@ class Inactividad(commands.Cog):
         await channel.edit(
             category=category, sync_permissions=False, reason="Archivado por inactividad"
         )
-        await channel.set_permissions(
-            guild.default_role, view_channel=False, reason="Archivado por inactividad"
-        )
+        # Hide it from @everyone and from the role(s) that grant access to the
+        # monitored categories: that role's own overwrite is what keeps the
+        # channel visible after moving, so denying only @everyone isn't enough.
+        viewers, _ = self.access_roles(guild)
+        roles = {r.id: r for r in [guild.default_role, *viewers]}.values()
+        for role in roles:
+            await channel.set_permissions(
+                role, view_channel=False, reason="Archivado por inactividad"
+            )
 
     async def _delete_warning(self, channel, cand: Candidate) -> None:
         try:
@@ -298,6 +327,14 @@ class Inactividad(commands.Cog):
         report = Report(dry_run=config.INACT_DRY_RUN)
         if guild is None:
             report.errors.append("no se encontró el servidor configurado")
+            return report
+
+        _, missing = self.access_roles(guild)
+        if missing:
+            report.errors.append(
+                f"No se encontró el rol de acceso {missing[0]!r} (`access_roles`): "
+                "no se tocó ningún canal."
+            )
             return report
 
         candidates = self.load_candidates()
