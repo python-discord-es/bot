@@ -97,6 +97,8 @@ def isolated_logs(config, tmp_path, monkeypatch):
         ("log_rejected_file", "mod_log_rejected.csv"),
         ("log_main_file", "main_log.csv"),
         ("log_tips_file", "tips_log.csv"),
+        ("log_inactive_file", "inactive_channels.csv"),
+        ("log_inactive_runs_file", "inactivity_runs.csv"),
         ("log_file", "bot_log.csv"),
         ("log_gdpr_file", "gdpr_erasure_log.csv"),
         ("log_gdpr_access_file", "gdpr_access_log.csv"),

@@ -16,6 +16,7 @@ Actualmente el bot utilizado en el servidor tiene estas funcionalidades:
  * Moderación de canales de anuncios (eventos y ofertas)
  * Moderación automática (spam, flood, menciones, imágenes)
  * Herramientas para el equipo de moderación
+ * Canales inactivos
  * Tip de la semana
  * Privacidad y datos (RGPD)
 
@@ -96,6 +97,69 @@ Solo para el rol de coordinación:
  * `%limpia N`: borra N mensajes.
  * Los errores inesperados del bot se publican en el canal de moderación
    (el detalle completo queda en `bot.log`).
+
+## Canales inactivos
+
+Una vez por semana el bot revisa los canales de texto de las categorías
+configuradas (por ejemplo `=== 📖 | Salas por tema ===`) y archiva los que ya
+no se usan, en dos etapas:
+
+ 1. **Aviso.** Si un canal lleva `inactive_days` (90) días sin mensajes de
+    personas, el bot escribe en el propio canal que está inactivo y que será
+    archivado en `grace_days` (30) días, con la fecha. El canal queda como
+    *candidato* y se avisa al canal de moderación.
+ 2. **Archivado o indulto.** Pasado ese mes se mira lo que se escribió
+    **después del aviso**. Para salvar el canal hace falta conversación real:
+    al menos `min_messages` (5) mensajes de `min_chars` (50) o más caracteres,
+    escritos por al menos `min_authors` (2) personas distintas. Los
+    comentarios cortos, los mensajes de bots y las menciones, enlaces o emojis
+    no cuentan para el largo. Si se cumple, se retira el aviso y no pasa nada;
+    si no, el canal se **mueve a la categoría de archivados** y se le quita
+    *Ver canal* a `@everyone` (conserva sus otros permisos).
+
+Los hilos del canal cuentan como actividad. Cada informe a moderación indica
+cuántos mensajes válidos y de cuántas personas hubo, para que se entienda la
+decisión.
+
+**Qué canales se tocan.** Solo canales de texto en las categorías de
+`categories` (una lista, se pueden añadir más). Nunca los de la `whitelist`
+(IDs), los canales de tipo *anuncios* ni los de solo lectura para `@everyone`
+(informativos).
+
+**Configuración** (opcional; sin la sección la función queda apagada):
+
+```toml
+[inactivity]
+categories=["=== 📖 | Salas por tema ==="]   # nombres o IDs
+archive_category="Canales Archivados"        # nombre o ID
+whitelist=[123, 456]                         # canales que nunca se tocan
+dry_run=true                                 # true = solo informa, no cambia nada
+```
+
+Más opciones (con sus valores por defecto): `inactive_days=90`,
+`grace_days=30`, `min_messages=5`, `min_chars=50`, `min_authors=2`,
+`weekday=0`, `hour=10`. Ver `config.toml.example`.
+
+**Recomendación para empezar:** deja `dry_run=true` unas semanas. El informe
+semanal en moderación dice qué avisaría y qué archivaría, sin cambiar nada;
+cuando te convenza, ponlo en `false`.
+
+**Comandos de moderación** (`/inactividad ...` y `%inactividad ...`):
+
+ * `/inactividad avisar #canal`: envía ahora el aviso. Solo funciona si el
+   canal cumple las condiciones (en una categoría monitoreada, no excluido y
+   sin actividad en `inactive_days` días); si no, no hace nada y lo informa
+   en el canal de moderación. Actúa de verdad aunque `dry_run` esté activo.
+ * `/inactividad revisar`: muestra, solo para ti, los candidatos y qué
+   pasaría hoy, sin cambiar nada.
+ * `/inactividad conservar #canal`: quita un canal de los candidatos y
+   borra su aviso.
+
+**Permisos del bot:** *Gestionar canales* (para mover y ocultar) y
+*Ver canal*, *Leer el historial* y *Enviar mensajes* en los canales
+monitoreados. El estado (IDs de canal y fechas, sin datos de personas) está
+en `logs/inactive_channels.csv`. Una categoría de Discord admite 50 canales:
+si la de archivados se llena, el bot lo informa y no oculta el canal.
 
 ## Tip de la semana
 

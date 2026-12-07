@@ -83,6 +83,23 @@ class Config(metaclass=Singleton):
         self.TIPS_HOUR = int(tips.get("hour", 10))  # server local time
         self.TIPS_FILE = tips.get("file", "resources/tips.toml")
 
+        # Inactive-channel monitoring (comandos/inactividad.py). Optional:
+        # needs at least `categories` and `archive_category` to be active.
+        inact = config.get("inactivity", {})
+        self.INACT_CATEGORIES = list(inact.get("categories", []))  # names or ids
+        self.INACT_ARCHIVE_CATEGORY = inact.get("archive_category")  # name or id
+        self.INACT_WHITELIST = [int(i) for i in inact.get("whitelist", [])]
+        self.INACT_DAYS = int(inact.get("inactive_days", 90))
+        self.INACT_GRACE_DAYS = int(inact.get("grace_days", 30))
+        # What counts as real discussion after the warning (see the README).
+        self.INACT_MIN_MESSAGES = int(inact.get("min_messages", 5))
+        self.INACT_MIN_CHARS = int(inact.get("min_chars", 50))
+        self.INACT_MIN_AUTHORS = int(inact.get("min_authors", 2))
+        self.INACT_WEEKDAY = int(inact.get("weekday", 0))
+        self.INACT_HOUR = int(inact.get("hour", 10))
+        # Safe default: only report what would happen until explicitly turned off.
+        self.INACT_DRY_RUN = bool(inact.get("dry_run", True))
+
         self.setup_log_files()
 
     def setup_log_files(self):
@@ -94,6 +111,10 @@ class Config(metaclass=Singleton):
         # Which tip was published/skipped and when ("Tip de la semana").
         # Holds no personal data, so it is outside the retention policy.
         self.log_tips_file = Path("logs/tips_log.csv")
+        # Channels warned as inactive and waiting out the grace period, and
+        # when the weekly check last ran. Only channel ids and dates.
+        self.log_inactive_file = Path("logs/inactive_channels.csv")
+        self.log_inactive_runs_file = Path("logs/inactivity_runs.csv")
 
         # create an '_accepted' file based on the moderation log file
         LOG_MOD_ACCEPTED_FILE = f"logs/{self.log_mod_file.stem}_accepted{self.log_mod_file.suffix}"
@@ -136,6 +157,10 @@ class Config(metaclass=Singleton):
             "date;command;message_id;channel;author_id;author;message\n",
         )
         self.check_create_file(self.log_tips_file, "date;tip_id;thread_id\n")
+        self.check_create_file(
+            self.log_inactive_file, "channel_id;warned_at;warning_message_id\n"
+        )
+        self.check_create_file(self.log_inactive_runs_file, "date\n")
         self.check_create_file(
             self.log_gdpr_file,
             "date;user_id;requested_by;requested_by_id;total_removed\n",

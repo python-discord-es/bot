@@ -71,6 +71,14 @@ class Ayuda(commands.Cog):
             inline=False,
         )
         embed.add_field(
+            name="`/inactividad`",
+            value=(
+                "Canales inactivos: `avisar #canal` envía el aviso ahora, `revisar` muestra "
+                "qué haría la próxima revisión, `conservar #canal` lo quita de los candidatos"
+            ),
+            inline=False,
+        )
+        embed.add_field(
             name="`%terminos`",
             value="Muestra el enlace a los Términos de Uso y Política de Datos del bot",
             inline=False,

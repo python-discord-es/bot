@@ -21,11 +21,12 @@ from comandos.retencion import Retencion
 from comandos.exportar import Exportar
 from comandos.alertas import Alertas
 from comandos.tips import Tips, SubscribeButton
+from comandos.inactividad import Inactividad
 
 # Every cog to register on startup. Add a class here (and to the imports
 # above) to wire up a new command/listener group - nothing else needs to
 # change.
-COGS = (Ping, Ayuda, Limpia, Archivar, Moderacion, FloodSpam, Enviar, Retencion, Exportar, Alertas, Tips)
+COGS = (Ping, Ayuda, Limpia, Archivar, Moderacion, FloodSpam, Enviar, Retencion, Exportar, Alertas, Tips, Inactividad)
 
 # Global instance of the server
 guild = None
